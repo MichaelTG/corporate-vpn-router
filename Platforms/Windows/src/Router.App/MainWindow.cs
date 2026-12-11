@@ -120,10 +120,9 @@ internal sealed class MainWindow : Form
             }
         };
 
+        // One «Отменить вход»: the main button below does it for every step.
         submit.Click += (_, _) => Answer();
-        var cancelPrompt = Button0("Отменить вход", 158, 140, 150, 32);
-        cancelPrompt.Click += (_, _) => controller.Disconnect("Вход отменён.");
-        promptBox.Controls.AddRange([promptTitle, promptDetail, input, remember, submit, cancelPrompt]);
+        promptBox.Controls.AddRange([promptTitle, promptDetail, input, remember, submit]);
         input.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Enter)
@@ -600,7 +599,7 @@ internal sealed class MainWindow : Form
         Set(title, syncing ? StatusTexts.SyncTitle : snapshot.Title);
         Set(note, holding ? StatusTexts.SyncDone
             : syncing ? SyncMessage()
-            : localNote ?? (!AttemptRunning && syncNotice is not null ? syncNotice : snapshot.Note));
+            : localNote ?? (!AttemptRunning && snapshot.Phase != ConnectionPhase.Failed && syncNotice is not null ? syncNotice : snapshot.Note));
         var noteHeight = syncing ? SyncNoteHeight : NoteHeight;
         if (note.Height != noteHeight)
         {
@@ -614,6 +613,12 @@ internal sealed class MainWindow : Form
         edit.Visible = who is not null && !enterLogin;
         edit.Enabled = idle || snapshot.Phase == ConnectionPhase.Connected;
         forget.Visible = !BrowserMode && who is not null && !enterLogin && idle;
+        var accountWidth = edit.Visible ? edit.Left - 4 : ContentWidth;
+        if (account.Width != accountWidth)
+        {
+            account.Width = accountWidth;
+        }
+
         codeMethod.Enabled = browserMethod.Enabled = idle;
         methodRow.Visible = !syncing;
         accountRow.Visible = !syncing && !enterLogin;
@@ -627,6 +632,13 @@ internal sealed class MainWindow : Form
         input.UseSystemPasswordChar = prompt?.Input == InputMode.Secret;
         input.PlaceholderText = prompt?.Placeholder ?? string.Empty;
         remember.Visible = prompt is { CanRemember: true };
+
+        // Inside the question box each part goes right under the one before, at places fixed by
+        // what is shown; nothing here measures text, so nothing can grow.
+        var y = promptDetail.Visible ? promptDetail.Bottom + 4 : promptTitle.Bottom + 6;
+        Place(input, input.Visible, ref y, 6);
+        Place(remember, remember.Visible, ref y, 4);
+        Place(submit, true, ref y, 0);
         Set(submit, prompt?.SubmitLabel ?? "Продолжить");
         if (fresh)
         {
@@ -660,6 +672,21 @@ internal sealed class MainWindow : Form
             ShowAndActivate();
             (holding ? syncContinue : input.Visible ? input : (Control)submit).Focus();
         }
+    }
+
+    private static void Place(Control control, bool shown, ref int y, int gap)
+    {
+        if (!shown)
+        {
+            return;
+        }
+
+        if (control.Top != y)
+        {
+            control.Top = y;
+        }
+
+        y = control.Bottom + gap;
     }
 
     private static void Set(Control control, string text)

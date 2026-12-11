@@ -673,15 +673,19 @@ internal sealed class AccessWindow : Form
         }
 
         using var dialog = new OpenFileDialog { Filter = "JSON (*.json)|*.json|Все файлы (*.*)|*.*" };
-        if (dialog.ShowDialog(this) != DialogResult.OK)
+        if (dialog.ShowDialog(this) == DialogResult.OK)
         {
-            return;
+            ImportFile(dialog.FileName);
         }
+    }
 
+    /// <summary>«Импорт…» after the file is chosen; the window tests call it with a file.</summary>
+    internal void ImportFile(string path)
+    {
         byte[] data;
         try
         {
-            var file = new FileInfo(dialog.FileName);
+            var file = new FileInfo(path);
             data = file.Length > AccessEditor.ImportLimit ? [] : File.ReadAllBytes(file.FullName);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -699,7 +703,7 @@ internal sealed class AccessWindow : Form
             ChangedDraft();
         }
 
-        services.Log.Write("sites", "import " + Path.GetFileName(dialog.FileName) + " (" + data.Length + " bytes): " + note + " Rules now: " + editor.Draft.Sites.Count);
+        services.Log.Write("sites", "import " + Path.GetFileName(path) + " (" + data.Length + " bytes): " + note + " Rules now: " + editor.Draft.Sites.Count);
         settingsNote.Text = note;
     }
 

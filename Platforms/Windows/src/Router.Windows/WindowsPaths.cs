@@ -3,8 +3,11 @@ namespace Router.Windows;
 /// <summary>Per-user data folder. Must match <c>WindowsSystem.data_dir</c> in Backend/oslayer/windows.py.</summary>
 public static class WindowsPaths
 {
+    /// <summary>The data folder; CVR_DATA_DIR replaces it for the window tests, so they never touch a real profile.</summary>
     public static string DataDirectory { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Corporate VPN Router");
+        Environment.GetEnvironmentVariable("CVR_DATA_DIR") is { Length: > 0 } test
+            ? test
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Corporate VPN Router");
 
     public static string LoginBook => Path.Combine(DataDirectory, "logins.json");
 

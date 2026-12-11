@@ -42,7 +42,8 @@ public class MainWindowLayoutTests
         RunInWindow(window =>
         {
             var size = window.ClientSize;
-            var places = All(window).ToDictionary(control => control, control => control.Bounds);
+            // Rows of the window never move; inside the question box parts follow each other.
+            var places = All(window).Where(control => control.Parent == window).ToDictionary(control => control, control => control.Bounds);
             for (var round = 0; round < 25; round++)
             {
                 window.Render(Idle());
@@ -60,8 +61,18 @@ public class MainWindowLayoutTests
                         Assert.True(bounds == control.Bounds, $"{Describe(control)} moved from {bounds} to {control.Bounds} at {where}");
                     }
 
-                    Assert.Equal(places.Count, All(window).Count());
                     AssertNoOverlap(window, where);
+                    AssertTextFits(window, where);
+                    Assert.True(All(window).OfType<Button>().Count(button => Shown(button) && button.Text == "Отменить вход") <= 1, "two «Отменить вход» at " + where);
+                    if (name is "05-code" or "06-password")
+                    {
+                        Assert.DoesNotContain(StatusTexts.TrustNote, Texts(window), StringComparison.Ordinal);
+                    }
+
+                    if (name == "11-failed-long")
+                    {
+                        Assert.Contains("Очень длинное пояснение шлюза", Texts(window), StringComparison.Ordinal);
+                    }
                     if (round == 0)
                     {
                         Shot(window, name);
@@ -105,7 +116,7 @@ public class MainWindowLayoutTests
             Assert.True(field.Enabled);
             AssertInside(window, field);
             AssertInside(window, Find<Button>(window, button => button.Text is "Продолжить" or "Подтвердить"));
-            AssertInside(window, Find<Button>(window, button => button.Text == "Отменить вход" && button.Parent is Panel { Controls.Count: > 3 }));
+            AssertInside(window, Find<Button>(window, button => button.Text == "Отменить вход"));
         });
     }
 
@@ -286,6 +297,16 @@ public class MainWindowLayoutTests
     }
 
     // ---- Checks ----
+
+    /// <summary>Every shown text fits its box: nothing ends in «…» or is cut by the box.</summary>
+    private static void AssertTextFits(Control window, string where)
+    {
+        foreach (var label in All(window).OfType<Label>().Where(label => Shown(label) && label.Text.Length > 0 && label is not LinkLabel && !label.AutoSize))
+        {
+            var needed = TextRenderer.MeasureText(label.Text, label.Font, new Size(label.Width, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+            Assert.True(needed.Width <= label.Width && needed.Height <= label.Height, $"«{label.Text}» needs {needed} but has {label.Size} at {where}");
+        }
+    }
 
     private static void AssertNoOverlap(Control parent, string where)
     {
