@@ -8,72 +8,206 @@ using Router.Windows;
 namespace Router.App.Tests;
 
 /// <summary>
-/// The real window on a real Windows desktop: a question from the gateway must be laid out
-/// once, inside the window, and the window must keep answering. Version 0.2.0 froze on the
-/// gateway binding question and showed half-painted text instead.
+/// The real window on a real Windows desktop. Versions up to 0.2.2 sized the window to its
+/// contents: on the gateway's questions it kept re-measuring itself, stopped painting, left
+/// copies of the «Код + пароль» row behind, moved the buttons and never showed the input
+/// field. These tests walk the window through every state many times and check that nothing
+/// moves, nothing overlaps, every row exists once and the window keeps answering.
+/// With CVR_WINDOW_SHOTS set, each state is also saved as a picture for a person to look at.
 /// </summary>
 public class MainWindowLayoutTests
 {
     private const string Fingerprint = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+    private const string LongNote = "Очень длинное пояснение шлюза, которое не помещается в одну строку и даже в несколько строк подряд, потому что шлюз иногда присылает длинные сообщения об ошибках с адресами, кодами и советами, и окно всё равно не должно менять свой размер, сдвигать кнопки или оставлять старые строки на экране. " + "Ещё текст. ";
 
-    public static TheoryData<string> Questions => new()
-    {
-        // As the engine sends it: one 64-character word.
-        "vpn.corp.example (192.0.2.10)\nSHA-256 CA: " + Fingerprint,
-        // A long unbroken line of any kind must not widen the window either.
-        new string('x', 300),
-    };
+    /// <summary>One sign-in as the engine sends it, from «Подключить» to the tunnel and back.</summary>
+    private static readonly (string Name, string[] Lines)[] Script =
+    [
+        ("01-connecting", ["""{"stage":"verifying_gateway"}"""]),
+        ("02-gateway-checked", ["""{"stage":"gateway_dns_verified"}"""]),
+        ("03-trust", ["{\"request\":\"trust\",\"prompt\":\"vpn.corp.example (192.0.2.10)\\nSHA-256 CA: " + Fingerprint + "\"}"]),
+        ("04-login", ["""{"request":"username","prompt":"Логин","site":"vpn.corp.example","pin":"ab","realm":"otp"}"""]),
+        ("05-code", ["""{"request":"secret","prompt":"Введите код из SMS","factor":"otp"}"""]),
+        ("06-password", ["""{"request":"secret","prompt":"password:","factor":"password"}"""]),
+        ("07-ambiguous", ["""{"request":"secret","prompt":"password:","factor":"ambiguous_after_otp"}"""]),
+        ("08-other-ca", ["""{"request":"gateway_fingerprint","prompt":"Для vpn.corp.example нужен другой удостоверяющий центр. Введите SHA-256 сертификата CA шлюза из доверенного канала ИТ. Если его нет, отмените вход."}"""]),
+        ("09-authenticated", ["""{"stage":"authenticated"}"""]),
+        ("10-connected", ["""{"stage":"connected","socks_port":1090}"""]),
+        ("11-failed-long", ["{\"stage\":\"failed\",\"message\":" + System.Text.Json.JsonSerializer.Serialize(LongNote + LongNote) + "}"]),
+    ];
 
-    [Theory]
-    [MemberData(nameof(Questions))]
-    public void A_gateway_question_is_shown_and_the_window_keeps_responding(string prompt)
+    [Fact]
+    public void Every_state_keeps_one_layout_and_the_window_keeps_answering()
     {
         RunInWindow(window =>
         {
-            var machine = new ConnectionMachine(new MemoryLoginBook(), new MemoryPasswords());
-            machine.Begin();
-            Apply(machine, """{"stage":"gateway_dns_verified"}""");
-            Apply(machine, "{\"request\":\"trust\",\"prompt\":" + System.Text.Json.JsonSerializer.Serialize(prompt) + "}");
-            Assert.Equal(ConnectionPhase.AwaitingInput, machine.Snapshot.Phase);
+            var size = window.ClientSize;
+            var places = All(window).ToDictionary(control => control, control => control.Bounds);
+            for (var round = 0; round < 25; round++)
+            {
+                window.Render(Idle());
+                Pump();
+                foreach (var (name, snapshot) in Snapshots())
+                {
+                    window.Render(snapshot);
+                    Pump();
 
-            var width = window.Width;
-            window.Render(machine.Snapshot);
-            Pump();
+                    var where = $"round {round}, state {name}";
+                    Assert.True(Answers(window), "the window stopped answering at " + where);
+                    Assert.Equal(size, window.ClientSize);
+                    foreach (var (control, bounds) in places)
+                    {
+                        Assert.True(bounds == control.Bounds, $"{Describe(control)} moved from {bounds} to {control.Bounds} at {where}");
+                    }
 
-            var question = Find<Label>(window, label => label.Text == "Подтвердите привязку к шлюзу");
-            var confirm = Find<Button>(window, button => button.Text == "Подтвердить");
-            AssertInside(window, question);
-            AssertInside(window, confirm);
-            Assert.Equal(width, window.Width);
-            Assert.DoesNotContain(Fingerprint, Texts(window));
-            Assert.Contains(StatusTexts.TrustNote, Texts(window));
+                    Assert.Equal(places.Count, All(window).Count());
+                    AssertNoOverlap(window, where);
+                    if (round == 0)
+                    {
+                        Shot(window, name);
+                    }
+                }
+            }
         });
     }
 
     [Fact]
-    public void Each_kind_of_question_fits_the_window()
+    public void Each_row_exists_once()
     {
         RunInWindow(window =>
         {
-            var width = window.Width;
-            foreach (var request in new[]
+            foreach (var (_, snapshot) in Snapshots().Concat(Snapshots()))
             {
-                """{"request":"username","prompt":"Логин","site":"vpn.corp.example","pin":"ab","realm":"otp"}""",
-                """{"request":"secret","prompt":"password:","factor":"password"}""",
-                """{"request":"secret","prompt":"password:","factor":"ambiguous_after_otp"}""",
-                """{"request":"gateway_fingerprint","prompt":"Для vpn.corp.example нужен другой удостоверяющий центр. Введите SHA-256 сертификата CA шлюза из доверенного канала ИТ. Если его нет, отмените вход."}""",
-            })
-            {
-                var machine = new ConnectionMachine(new MemoryLoginBook(), new MemoryPasswords());
-                machine.Begin();
-                Apply(machine, request);
-                window.Render(machine.Snapshot);
+                window.Render(snapshot);
                 Pump();
-                AssertInside(window, Find<Button>(window, button => button.Visible && button.Text is "Продолжить" or "Подтвердить" && Shown(button)));
-                Assert.Equal(width, window.Width);
+            }
+
+            foreach (var text in new[] { "Код + пароль", "Ключ доступа в браузере", "Доступы…", "Диагностика…" })
+            {
+                Assert.Single(All(window), control => control.Text == text);
             }
         });
     }
+
+    [Theory]
+    [InlineData("""{"request":"username","prompt":"Логин","site":"vpn.corp.example","pin":"ab","realm":"otp"}""")]
+    [InlineData("""{"request":"secret","prompt":"Введите код из SMS","factor":"otp"}""")]
+    [InlineData("""{"request":"secret","prompt":"password:","factor":"password"}""")]
+    [InlineData("""{"request":"gateway_fingerprint","prompt":"Введите SHA-256 сертификата CA шлюза."}""")]
+    public void A_question_that_needs_text_shows_a_field_to_type_in(string request)
+    {
+        RunInWindow(window =>
+        {
+            window.Render(Answered(request));
+            Pump();
+
+            var field = Find<TextBox>(window, box => box.PlaceholderText != "Рабочий логин");
+            Assert.True(field.Enabled);
+            AssertInside(window, field);
+            AssertInside(window, Find<Button>(window, button => button.Text is "Продолжить" or "Подтвердить"));
+            AssertInside(window, Find<Button>(window, button => button.Text == "Отменить вход" && button.Parent is Panel { Controls.Count: > 3 }));
+        });
+    }
+
+    [Fact]
+    public void The_gateway_binding_question_explains_itself_and_groups_the_fingerprint()
+    {
+        RunInWindow(window =>
+        {
+            window.Render(Snapshots().Single(state => state.Name == "03-trust").Snapshot);
+            Pump();
+
+            AssertInside(window, Find<Label>(window, label => label.Text == "Подтвердите привязку к шлюзу"));
+            AssertInside(window, Find<Button>(window, button => button.Text == "Подтвердить"));
+            Assert.DoesNotContain(Fingerprint, Texts(window), StringComparison.Ordinal);
+            Assert.Contains("9f86d081 884c7d65", Texts(window), StringComparison.Ordinal);
+            Assert.Contains(StatusTexts.TrustNote, Texts(window), StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public void The_activity_line_counts_and_warns_when_the_gateway_is_silent()
+    {
+        RunInWindow(window =>
+        {
+            var now = new DateTime(2026, 12, 11, 18, 0, 0, DateTimeKind.Utc);
+            window.Now = () => now;
+            window.Render(Snapshots().First().Snapshot);
+            Pump();
+
+            now = now.AddSeconds(10);
+            window.ShowActivity();
+            Assert.Contains("Идёт подключение · 0:10", window.ActivityText, StringComparison.Ordinal);
+            Assert.False(window.ActivityWarns);
+
+            now = now.AddSeconds(35);
+            window.ShowActivity();
+            Assert.Contains("Шлюз не отвечает 0:45", window.ActivityText, StringComparison.Ordinal);
+            Assert.Contains("через 1:15", window.ActivityText, StringComparison.Ordinal);
+            Assert.True(window.ActivityWarns);
+            Shot(window, "12-silent-gateway");
+
+            window.Render(Snapshots().Skip(1).First().Snapshot);
+            Pump();
+            Assert.False(window.ActivityWarns);
+
+            window.Render(Idle());
+            Pump();
+            Assert.Equal(string.Empty, window.ActivityText);
+        });
+    }
+
+    [Fact]
+    public void A_snapshot_from_another_thread_is_drawn_on_the_window_thread()
+    {
+        RunInWindow(window =>
+        {
+            var trust = Snapshots().Single(state => state.Name == "03-trust").Snapshot;
+            var worker = new Thread(() => window.Render(trust));
+            worker.Start();
+            worker.Join();
+            Pump();
+
+            AssertInside(window, Find<Button>(window, button => button.Text == "Подтвердить"));
+        });
+    }
+
+    // ---- Script ----
+
+    private static IEnumerable<(string Name, ConnectionSnapshot Snapshot)> Snapshots()
+    {
+        var machine = new ConnectionMachine(new MemoryLoginBook(), new MemoryPasswords());
+        machine.Begin();
+        foreach (var (name, lines) in Script)
+        {
+            if (name == "09-authenticated")
+            {
+                // A fresh attempt, so a question left unanswered does not hold the next stage.
+                machine = new ConnectionMachine(new MemoryLoginBook(), new MemoryPasswords());
+                machine.Begin();
+            }
+
+            foreach (var line in lines)
+            {
+                machine.Apply(EngineProtocol.Parse(Encoding.UTF8.GetBytes(line))!);
+            }
+
+            yield return (name, machine.Snapshot);
+        }
+    }
+
+    private static ConnectionSnapshot Idle() => new ConnectionMachine(new MemoryLoginBook(), new MemoryPasswords()).Snapshot;
+
+    private static ConnectionSnapshot Answered(string request)
+    {
+        var machine = new ConnectionMachine(new MemoryLoginBook(), new MemoryPasswords());
+        machine.Begin();
+        machine.Apply(EngineProtocol.Parse(Encoding.UTF8.GetBytes(request))!);
+        Assert.NotNull(machine.Snapshot.Prompt);
+        return machine.Snapshot;
+    }
+
+    // ---- Window ----
 
     private static void RunInWindow(Action<MainWindow> test)
     {
@@ -90,12 +224,7 @@ public class MainWindowLayoutTests
                 window.Show();
                 Pump();
                 test(window);
-
-                // Still answering: a posted call runs at once.
-                var answered = false;
-                window.BeginInvoke(() => answered = true);
-                Pump();
-                Assert.True(answered, "the window stopped processing messages");
+                Assert.True(Answers(window), "the window stopped processing messages");
             }
             catch (Exception error)
             {
@@ -111,25 +240,76 @@ public class MainWindowLayoutTests
         };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "the window thread hung");
+        Assert.True(thread.Join(TimeSpan.FromSeconds(120)), "the window thread hung");
         if (failure is not null)
         {
             throw new Xunit.Sdk.XunitException(failure.ToString());
         }
     }
 
-    private static void Apply(ConnectionMachine machine, string json) =>
-        machine.Apply(EngineProtocol.Parse(Encoding.UTF8.GetBytes(json))!);
-
     /// <summary>Lets the window lay out and paint, as it would between two messages.</summary>
     private static void Pump()
     {
-        for (var i = 0; i < 20; i++)
+        for (var i = 0; i < 6; i++)
         {
             Application.DoEvents();
-            Thread.Sleep(15);
+            Thread.Sleep(5);
         }
     }
+
+    /// <summary>A posted call runs within a second: the window is not stuck.</summary>
+    private static bool Answers(Control window)
+    {
+        var answered = false;
+        window.BeginInvoke(() => answered = true);
+        var until = DateTime.UtcNow.AddSeconds(1);
+        while (!answered && DateTime.UtcNow < until)
+        {
+            Application.DoEvents();
+            Thread.Sleep(5);
+        }
+
+        return answered;
+    }
+
+    private static void Shot(Form window, string name)
+    {
+        if (Environment.GetEnvironmentVariable("CVR_WINDOW_SHOTS") is not { Length: > 0 } folder)
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(folder);
+        using var picture = new Bitmap(window.Width, window.Height);
+        window.DrawToBitmap(picture, new Rectangle(Point.Empty, window.Size));
+        picture.Save(Path.Combine(folder, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+    }
+
+    // ---- Checks ----
+
+    private static void AssertNoOverlap(Control parent, string where)
+    {
+        var shown = parent.Controls.Cast<Control>().Where(Shown).ToList();
+        for (var i = 0; i < shown.Count; i++)
+        {
+            Assert.True(new Rectangle(Point.Empty, parent.ClientSize).Contains(shown[i].Bounds), $"{Describe(shown[i])} sticks out of {Describe(parent)} at {where}");
+            for (var j = i + 1; j < shown.Count; j++)
+            {
+                Assert.False(shown[i].Bounds.IntersectsWith(shown[j].Bounds), $"{Describe(shown[i])} overlaps {Describe(shown[j])} at {where}");
+            }
+
+            AssertNoOverlap(shown[i], where);
+        }
+    }
+
+    private static void AssertInside(Form window, Control control)
+    {
+        Assert.True(Shown(control), Describe(control) + " is hidden");
+        var bounds = window.RectangleToClient(control.RectangleToScreen(control.ClientRectangle));
+        Assert.True(window.ClientRectangle.Contains(bounds), $"{Describe(control)} at {bounds} is outside the window {window.ClientRectangle}");
+    }
+
+    private static string Describe(Control control) => $"{control.GetType().Name} «{control.Text}»";
 
     private static T Find<T>(Control root, Func<T, bool> match)
         where T : Control =>
@@ -152,12 +332,5 @@ public class MainWindowLayoutTests
         }
 
         return true;
-    }
-
-    private static void AssertInside(Form window, Control control)
-    {
-        var area = window.RectangleToScreen(window.ClientRectangle);
-        var bounds = control.RectangleToScreen(control.ClientRectangle);
-        Assert.True(area.Contains(bounds), $"«{control.Text}» at {bounds} is outside the window {area}");
     }
 }

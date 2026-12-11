@@ -252,7 +252,8 @@ public sealed class ConnectionController : IDisposable
     /// window must say so instead of loading forever. Login questions and the browser
     /// login wait for the user and are not watched.
     /// </summary>
-    internal TimeSpan StallLimit { get; set; } = TimeSpan.FromMinutes(2);
+    /// <summary>An attempt with no word from the engine for this long is stopped.</summary>
+    public TimeSpan StallLimit { get; internal set; } = TimeSpan.FromMinutes(2);
 
     private async Task WatchAsync(Attempt current)
     {

@@ -30,8 +30,10 @@ internal sealed class DiagnosticsWindow : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        // The window keeps one size; what does not fit scrolls. A window that sized itself to
+        // its wrapped text could keep re-measuring itself and stop answering.
+        AutoScroll = true;
+        AutoScaleMode = AutoScaleMode.None;
         Font = new Font("Segoe UI", 10f);
 
         var heading = new Label { Text = "Проверки текущего сеанса", AutoSize = true, Font = new Font("Segoe UI", 13f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 10) };
@@ -66,11 +68,22 @@ internal sealed class DiagnosticsWindow : Form
         var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(20) };
         layout.Controls.AddRange([heading, table, actions, status, version]);
         Controls.Add(layout);
+        FixSize(layout, 120);
 
         controller.ChecksChanged += (_, findings) => Render(findings);
         controller.Changed += (_, snapshot) => RenderButtons(snapshot);
         Render(controller.Checks);
         RenderButtons(controller.Snapshot);
+    }
+
+    /// <summary>Sizes the window once, for its contents plus room for rows that appear later.</summary>
+    private void FixSize(Control layout, int room)
+    {
+        var wanted = layout.GetPreferredSize(Size.Empty);
+        var screen = Screen.PrimaryScreen?.WorkingArea.Size ?? new Size(1280, 800);
+        ClientSize = new Size(
+            Math.Min(wanted.Width + SystemInformation.VerticalScrollBarWidth, screen.Width - 40),
+            Math.Min(wanted.Height + room, screen.Height - 60));
     }
 
     public void ShowAndActivate()

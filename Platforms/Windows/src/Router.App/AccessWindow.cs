@@ -78,8 +78,10 @@ internal sealed class AccessWindow : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        // The window keeps one size; what does not fit scrolls. A window that sized itself to
+        // its wrapped text could keep re-measuring itself and stop answering.
+        AutoScroll = true;
+        AutoScaleMode = AutoScaleMode.None;
         Font = new Font("Segoe UI", 10f);
 
         // Add.
@@ -190,12 +192,23 @@ internal sealed class AccessWindow : Form
             bottom,
         ]);
         Controls.Add(layout);
+        FixSize(layout, 260);
         AcceptButton = null;
         LoadDraft();
     }
 
     /// <summary>Raised after a successful save, so browser routing reads the new rules.</summary>
     public event EventHandler? Saved;
+
+    /// <summary>Sizes the window once, for its contents plus room for rows that appear later.</summary>
+    private void FixSize(Control layout, int room)
+    {
+        var wanted = layout.GetPreferredSize(Size.Empty);
+        var screen = Screen.PrimaryScreen?.WorkingArea.Size ?? new Size(1280, 800);
+        ClientSize = new Size(
+            Math.Min(wanted.Width + SystemInformation.VerticalScrollBarWidth, screen.Width - 40),
+            Math.Min(wanted.Height + room, screen.Height - 60));
+    }
 
     public void ShowAndActivate()
     {

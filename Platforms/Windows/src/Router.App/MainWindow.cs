@@ -14,39 +14,51 @@ namespace Router.App;
 /// </summary>
 internal sealed class MainWindow : Form
 {
-    private const int ContentWidth = 470;
+    // Fixed layout: every row has its own place and size, and the window never changes size.
+    // An earlier window sized itself to its contents; on some screens it kept re-measuring
+    // itself, stopped painting and left copies of rows behind.
+    internal const int Left0 = 22;
+    internal const int ContentWidth = 476;
+    internal static readonly Size WindowSize = new(Left0 * 2 + ContentWidth, 506);
+    private const int NoteHeight = 80;
+    private const int SyncNoteHeight = 150;
     private const string Project = "https://github.com/GeoKhv/corporate-vpn-router";
     private static readonly Color Green = Color.FromArgb(46, 160, 67);
+    private static readonly Color Warning = Color.FromArgb(196, 98, 0);
 
     private readonly ConnectionController controller;
     private readonly AppSettings settings;
     private readonly CheckPointSync sync;
     private readonly string sitesPath;
-    private readonly StateDot dot = new();
-    private readonly Label title = new() { AutoSize = true, MaximumSize = new Size(ContentWidth - 30, 0), Font = new Font("Segoe UI", 15f, FontStyle.Bold), Margin = new Padding(6, 0, 0, 0) };
-    private readonly Label note = Wrapped();
-    private readonly FlowLayoutPanel syncActions = Row();
-    private readonly Button syncOpen = Large("Открыть Check Point");
-    private readonly Button syncContinue = Large("Продолжить");
-    private readonly RadioButton codeMethod = new() { AutoSize = true, Text = "Код + пароль" };
-    private readonly RadioButton browserMethod = new() { AutoSize = true, Text = "Ключ доступа в браузере" };
-    private readonly FlowLayoutPanel methodRow = Row();
-    private readonly Label account = new() { AutoSize = true, Margin = new Padding(0, 7, 6, 0) };
-    private readonly Button edit = Small("Изменить");
-    private readonly Button forget = Small("Забыть пароль");
-    private readonly FlowLayoutPanel accountRow = Row();
-    private readonly TextBox loginDraft = new() { Width = 300, PlaceholderText = "Рабочий логин", Font = new Font("Segoe UI", 11f) };
-    private readonly FlowLayoutPanel loginForm = Row();
-    private readonly Label promptTitle = Wrapped(FontStyle.Bold);
-    private readonly Label promptDetail = Wrapped();
-    private readonly TextBox input = new() { Width = 300, Font = new Font("Segoe UI", 11f), Margin = new Padding(0, 8, 0, 0) };
-    private readonly CheckBox remember = new() { AutoSize = true, Text = "Сохранить пароль в диспетчере учётных данных Windows", Margin = new Padding(0, 8, 0, 0) };
-    private readonly Button submit = Large("Продолжить");
-    private readonly FlowLayoutPanel promptBox = new() { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
-    private readonly Button useCode = Small("Войти с кодом и паролем");
-    private readonly Button primary = Large("Подключить");
-    private readonly FlowLayoutPanel mainActions = Row();
+    private readonly StateDot dot = new() { Location = new Point(Left0, 22) };
+    private readonly Label title = Fixed(46, 14, ContentWidth - 24, 34, new Font("Segoe UI", 15f, FontStyle.Bold));
+    private readonly Label activity = Fixed(Left0, 52, ContentWidth, 22, new Font("Segoe UI", 9.5f));
+    private readonly Label note = Fixed(Left0, 78, ContentWidth, NoteHeight);
+    private readonly Panel methodRow = Box(162, 28);
+    private readonly RadioButton codeMethod = new() { Text = "Код + пароль", Bounds = new Rectangle(0, 2, 160, 24) };
+    private readonly RadioButton browserMethod = new() { Text = "Ключ доступа в браузере", Bounds = new Rectangle(170, 2, 280, 24) };
+    private readonly Panel accountRow = Box(194, 32);
+    private readonly Label account = Fixed(0, 0, 262, 30);
+    private readonly Button edit = Button0("Изменить", 266, 0, 98, 30);
+    private readonly Button forget = Button0("Забыть пароль", 370, 0, 106, 30);
+    private readonly Panel loginForm = Box(194, 32);
+    private readonly TextBox loginDraft = new() { Bounds = new Rectangle(70, 1, 300, 28), PlaceholderText = "Рабочий логин", Font = new Font("Segoe UI", 11f) };
+    private readonly Panel promptBox = Box(232, 172);
+    private readonly Label promptTitle = Fixed(0, 0, ContentWidth, 24, new Font("Segoe UI", 10f, FontStyle.Bold));
+    private readonly Label promptDetail = Fixed(0, 26, ContentWidth, 56);
+    private readonly TextBox input = new() { Bounds = new Rectangle(0, 84, 300, 28), Font = new Font("Segoe UI", 11f) };
+    private readonly CheckBox remember = new() { Text = "Сохранить пароль в диспетчере учётных данных Windows", Bounds = new Rectangle(0, 116, ContentWidth, 22) };
+    private readonly Button submit = Button0("Продолжить", 0, 140, 150, 32);
+    private readonly Button useCode = Button0("Войти с кодом и паролем", Left0, 232, 230, 30);
+    private readonly Panel syncActions = Box(412, 36);
+    private readonly Button syncOpen = Button0("Открыть Check Point", 0, 0, 200, 34);
+    private readonly Button syncContinue = Button0("Продолжить", 0, 0, 200, 34);
+    private readonly Panel mainActions = Box(412, 36);
+    private readonly Button primary = Button0("Подключить", 0, 0, 226, 34);
     private readonly System.Windows.Forms.Timer syncTimer = new() { Interval = 3000 };
+    private readonly System.Windows.Forms.Timer clock = new() { Interval = 1000 };
+    private DateTime attemptStarted;
+    private DateTime lastEvent;
     private ConnectionSnapshot snapshot;
     private PromptRequest? shownPrompt;
     private bool editingLogin;
@@ -73,18 +85,16 @@ internal sealed class MainWindow : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        AutoScaleMode = AutoScaleMode.None;
         Font = new Font("Segoe UI", 10f);
-
-        var state = Row();
-        state.Controls.AddRange([dot, title]);
+        ClientSize = WindowSize;
+        DoubleBuffered = true;
 
         syncContinue.BackColor = Green;
         syncContinue.ForeColor = Color.White;
         syncOpen.Click += (_, _) => OpenCheckPoint();
         syncContinue.Click += (_, _) => SyncProceed();
-        var syncCancel = Large("Отменить");
+        var syncCancel = Button0("Отменить", 208, 0, 130, 34);
         syncCancel.Click += (_, _) => CancelSync();
         syncActions.Controls.AddRange([syncOpen, syncContinue, syncCancel]);
 
@@ -94,9 +104,13 @@ internal sealed class MainWindow : Form
 
         edit.Click += (_, _) => ChangeLogin();
         forget.Click += (_, _) => ForgetPassword();
+        account.TextAlign = ContentAlignment.MiddleLeft;
         accountRow.Controls.AddRange([account, edit, forget]);
 
-        loginForm.Controls.AddRange([new Label { Text = "Логин", AutoSize = true, Margin = new Padding(0, 7, 12, 0) }, loginDraft]);
+        var loginLabel = Fixed(0, 0, 66, 30);
+        loginLabel.Text = "Логин";
+        loginLabel.TextAlign = ContentAlignment.MiddleLeft;
+        loginForm.Controls.AddRange([loginLabel, loginDraft]);
         loginDraft.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Enter)
@@ -107,11 +121,9 @@ internal sealed class MainWindow : Form
         };
 
         submit.Click += (_, _) => Answer();
-        var cancelPrompt = Large("Отменить вход");
+        var cancelPrompt = Button0("Отменить вход", 158, 140, 150, 32);
         cancelPrompt.Click += (_, _) => controller.Disconnect("Вход отменён.");
-        var promptActions = Row();
-        promptActions.Controls.AddRange([submit, cancelPrompt]);
-        promptBox.Controls.AddRange([promptTitle, promptDetail, input, remember, promptActions]);
+        promptBox.Controls.AddRange([promptTitle, promptDetail, input, remember, submit, cancelPrompt]);
         input.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Enter)
@@ -123,18 +135,17 @@ internal sealed class MainWindow : Form
 
         useCode.Click += (_, _) => FallbackToCode();
         primary.Click += (_, _) => Toggle();
-        var access = Large("Доступы…");
+        var access = Button0("Доступы…", 234, 0, 116, 34);
         access.Click += (_, _) => AccessRequested?.Invoke(this, EventArgs.Empty);
-        var diagnose = Large("Диагностика…");
+        var diagnose = Button0("Диагностика…", 358, 0, 118, 34);
         diagnose.Click += (_, _) => DiagnosticsRequested?.Invoke(this, EventArgs.Empty);
         mainActions.Controls.AddRange([primary, access, diagnose]);
 
-        var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(22, 18, 22, 8) };
-        // A fixed width: text wraps to it, and no question can make the window chase its own size.
-        layout.MinimumSize = layout.MaximumSize = new Size(ContentWidth + layout.Padding.Horizontal, 0);
-        layout.Controls.AddRange([state, note, syncActions, methodRow, accountRow, loginForm, promptBox, useCode, mainActions, Footer()]);
-        Controls.Add(layout);
+        Controls.AddRange([dot, title, activity, note, methodRow, accountRow, loginForm, promptBox, useCode, syncActions, mainActions]);
+        AddFooter();
 
+        clock.Tick += (_, _) => ShowActivity();
+        clock.Start();
         syncTimer.Tick += (_, _) =>
         {
             syncTimer.Stop();
@@ -235,11 +246,33 @@ internal sealed class MainWindow : Form
         }
     }
 
+    /// <summary>The clock for the activity line; tests move it.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Func<DateTime> Now { get; set; } = () => DateTime.UtcNow;
+
+    /// <summary>The line under the title: how long the attempt runs and when the engine last said something.</summary>
+    internal string ActivityText => activity.Text;
+
+    internal bool ActivityWarns => activity.ForeColor == Warning;
+
     public void Render(ConnectionSnapshot current)
     {
         ArgumentNullException.ThrowIfNull(current);
+        if (InvokeRequired)
+        {
+            BeginInvoke(() => Render(current));
+            return;
+        }
+
         var previous = snapshot;
         snapshot = current;
+        var now = Now();
+        if (current.Phase != previous.Phase && (previous.Phase is ConnectionPhase.Idle or ConnectionPhase.Failed || current.Phase == ConnectionPhase.Connected))
+        {
+            attemptStarted = now;
+        }
+
+        lastEvent = now;
         if (current.Phase == ConnectionPhase.Connected && previous.Phase != ConnectionPhase.Connected)
         {
             settings.LastSuccessfulMethod = BrowserMode ? Router.Core.Logins.LoginScope.BrowserMethod : Router.Core.Logins.LoginScope.CodeMethod;
@@ -283,37 +316,41 @@ internal sealed class MainWindow : Form
         if (disposing)
         {
             syncTimer.Dispose();
+            clock.Dispose();
         }
 
         base.Dispose(disposing);
     }
 
-    private static Label Wrapped(FontStyle style = FontStyle.Regular) => new()
+    /// <summary>Text in a fixed box: long text wraps inside it and ends with «…» instead of moving anything.</summary>
+    private static Label Fixed(int x, int y, int width, int height, Font? font = null) => new()
     {
-        AutoSize = true,
-        MaximumSize = new Size(ContentWidth, 0),
-        Font = new Font("Segoe UI", 10f, style),
-        Margin = new Padding(0, 8, 0, 0),
+        AutoSize = false,
+        AutoEllipsis = true,
+        Bounds = new Rectangle(x, y, width, height),
+        Font = font ?? new Font("Segoe UI", 10f),
+        Margin = Padding.Empty,
     };
 
-    private static FlowLayoutPanel Row() => new() { FlowDirection = FlowDirection.LeftToRight, AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
+    private static Panel Box(int y, int height) => new() { Bounds = new Rectangle(Left0, y, ContentWidth, height), Margin = Padding.Empty };
 
-    private static Button Large(string text) => new() { Text = text, AutoSize = true, MinimumSize = new Size(110, 32), Margin = new Padding(0, 0, 8, 0) };
+    private static Button Button0(string text, int x, int y, int width, int height) => new() { Text = text, AutoSize = false, Bounds = new Rectangle(x, y, width, height), AutoEllipsis = true };
 
-    private static Button Small(string text) => new() { Text = text, AutoSize = true, MinimumSize = new Size(0, 28), Margin = new Padding(0, 0, 6, 0) };
-
-    private static Control Footer()
+    private void AddFooter()
     {
-        var motto = new Label { Text = "Trust me, I'm an engineer.", AutoSize = true, Font = new Font("Segoe UI", 8f), ForeColor = SystemColors.GrayText };
-        var author = new Label { Text = "Made by @geokhv ·", AutoSize = true, Font = motto.Font, ForeColor = SystemColors.GrayText, Margin = new Padding(0) };
-        var github = new LinkLabel { Text = "GitHub", AutoSize = true, Font = motto.Font, Margin = new Padding(0) };
+        var small = new Font("Segoe UI", 8f);
+        var motto = Fixed(Left0, 462, ContentWidth, 18, small);
+        motto.Text = "Trust me, I'm an engineer.";
+        motto.ForeColor = SystemColors.GrayText;
+        var author = new Label { Text = "Made by @geokhv ·", AutoSize = true, Font = small, ForeColor = SystemColors.GrayText, Location = new Point(Left0, 480) };
+        var github = new LinkLabel { Text = "GitHub", AutoSize = true, Font = small, Location = new Point(Left0 + 110, 480) };
         github.LinkClicked += (_, _) => Browser.Open(Project);
-        var version = new Label { Text = "· v" + Application.ProductVersion.Split('+')[0], AutoSize = true, Font = motto.Font, ForeColor = SystemColors.GrayText, Margin = new Padding(0) };
-        var byline = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        byline.Controls.AddRange([author, github, version]);
-        var footer = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0, 14, 0, 0) };
-        footer.Controls.AddRange([motto, byline]);
-        return footer;
+        var version = new Label { Text = "· v" + Application.ProductVersion.Split('+')[0], AutoSize = true, Font = small, ForeColor = SystemColors.GrayText, Location = new Point(Left0 + 160, 480) };
+        Controls.AddRange([motto, author, github, version]);
+
+        // Single-line labels size themselves once; nothing else depends on their size.
+        github.Left = author.Right;
+        version.Left = github.Right;
     }
 
     private void Say(string text)
@@ -560,16 +597,20 @@ internal sealed class MainWindow : Form
         shownPrompt = prompt;
 
         dot.Phase = snapshot.Phase;
-        title.Text = syncing ? StatusTexts.SyncTitle : snapshot.Title;
-        note.Text = holding ? StatusTexts.SyncDone
+        Set(title, syncing ? StatusTexts.SyncTitle : snapshot.Title);
+        Set(note, holding ? StatusTexts.SyncDone
             : syncing ? SyncMessage()
-            : localNote ?? (!AttemptRunning && syncNotice is not null ? syncNotice : snapshot.Note);
-        note.Visible = note.Text.Length > 0;
+            : localNote ?? (!AttemptRunning && syncNotice is not null ? syncNotice : snapshot.Note));
+        var noteHeight = syncing ? SyncNoteHeight : NoteHeight;
+        if (note.Height != noteHeight)
+        {
+            note.Height = noteHeight;
+        }
 
         var idle = !AttemptRunning;
         var who = controller.Account(BrowserMode);
         var enterLogin = !BrowserMode && idle && (who is null || editingLogin);
-        account.Text = "Пользователь · " + (who?.Username ?? (BrowserMode ? "выбирается в браузере" : "ожидает проверки шлюза"));
+        Set(account, "Пользователь · " + (who?.Username ?? (BrowserMode ? "выбирается в браузере" : "ожидает проверки шлюза")));
         edit.Visible = who is not null && !enterLogin;
         edit.Enabled = idle || snapshot.Phase == ConnectionPhase.Connected;
         forget.Visible = !BrowserMode && who is not null && !enterLogin && idle;
@@ -579,14 +620,14 @@ internal sealed class MainWindow : Form
         loginForm.Visible = !syncing && enterLogin;
 
         promptBox.Visible = prompt is not null && !holding;
-        promptTitle.Text = prompt?.Title ?? string.Empty;
+        Set(promptTitle, prompt?.Title ?? string.Empty);
         promptDetail.Visible = !string.IsNullOrEmpty(prompt?.Detail);
-        promptDetail.Text = prompt?.Detail ?? string.Empty;
+        Set(promptDetail, prompt?.Detail ?? string.Empty);
         input.Visible = prompt is { Input: not InputMode.None };
         input.UseSystemPasswordChar = prompt?.Input == InputMode.Secret;
         input.PlaceholderText = prompt?.Placeholder ?? string.Empty;
         remember.Visible = prompt is { CanRemember: true };
-        submit.Text = prompt?.SubmitLabel ?? "Продолжить";
+        Set(submit, prompt?.SubmitLabel ?? "Продолжить");
         if (fresh)
         {
             input.Clear();
@@ -599,17 +640,19 @@ internal sealed class MainWindow : Form
         useCode.Visible = !syncing && BrowserMode && idle;
         mainActions.Visible = !syncing;
         primary.Enabled = snapshot.Phase != ConnectionPhase.Stopping;
-        primary.Text = snapshot.Phase switch
+        Set(primary, snapshot.Phase switch
         {
             ConnectionPhase.Connected => "Отключить рабочий туннель",
             ConnectionPhase.Connecting or ConnectionPhase.AwaitingInput => "Отменить вход",
             ConnectionPhase.Stopping => "Отключение…",
             _ => "Подключить",
-        };
+        });
         var green = primary.Text == "Подключить" && primary.Enabled;
         primary.BackColor = green ? Green : SystemColors.Control;
         primary.ForeColor = green ? Color.White : SystemColors.ControlText;
         primary.UseVisualStyleBackColor = !green;
+
+        ShowActivity();
 
         // The gateway asks seconds after «Подключить»; the window may be hidden by then.
         if (prompt is not null && fresh)
@@ -617,6 +660,48 @@ internal sealed class MainWindow : Form
             ShowAndActivate();
             (holding ? syncContinue : input.Visible ? input : (Control)submit).Focus();
         }
+    }
+
+    private static void Set(Control control, string text)
+    {
+        if (control.Text != text)
+        {
+            control.Text = text;
+        }
+    }
+
+    /// <summary>
+    /// Shows that Router is alive and how long it waits. The line counts every second, so a
+    /// frozen count means a frozen window; a silent gateway turns the line orange.
+    /// </summary>
+    internal void ShowActivity()
+    {
+        var now = Now();
+        var running = now - attemptStarted;
+        var quiet = now - lastEvent;
+        var limit = controller.StallLimit;
+        var (text, warns) = snapshot.Phase switch
+        {
+            ConnectionPhase.Connecting when quiet >= TimeSpan.FromSeconds(20) =>
+                ($"Шлюз не отвечает {Clock(quiet)}. Router остановит попытку сам через {Clock(limit - quiet)}.", true),
+            ConnectionPhase.Connecting => ($"Идёт подключение · {Clock(running)}. Router работает.", false),
+            ConnectionPhase.AwaitingInput => ($"Шлюз ждёт вашего ответа · {Clock(running)}", false),
+            ConnectionPhase.Connected => ($"Туннель работает · {Clock(running)}", false),
+            ConnectionPhase.Stopping => ("Отключение…", false),
+            _ => (string.Empty, false),
+        };
+        Set(activity, text);
+        var color = warns ? Warning : SystemColors.GrayText;
+        if (activity.ForeColor != color)
+        {
+            activity.ForeColor = color;
+        }
+    }
+
+    private static string Clock(TimeSpan span)
+    {
+        var seconds = Math.Max(0, (int)span.TotalSeconds);
+        return $"{seconds / 60}:{seconds % 60:00}";
     }
 
     /// <summary>The coloured state dot left of the title.</summary>
