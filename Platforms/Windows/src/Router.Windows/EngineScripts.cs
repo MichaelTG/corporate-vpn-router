@@ -92,6 +92,9 @@ public sealed class EngineScripts(EngineLayout layout)
         var info = Info(script, arguments, redirectInput: false);
         info.RedirectStandardOutput = false;
         info.RedirectStandardError = false;
+        // An encoding without a redirected stream makes Process.Start throw: version 0.2.10
+        // closed itself the moment the tunnel came up and the browser router started.
+        info.StandardOutputEncoding = null;
         try
         {
             return Process.Start(info);

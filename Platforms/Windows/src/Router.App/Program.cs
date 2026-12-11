@@ -39,6 +39,8 @@ internal static class Program
             e.SetObserved();
         };
         ApplicationConfiguration.Initialize();
+        // Connection events and «open Router again» come back to this thread through it.
+        SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         var layout = EngineLayout.BesideApplication();
         var scripts = new EngineScripts(layout);
         var settings = new AppSettings(WindowsPaths.Settings);

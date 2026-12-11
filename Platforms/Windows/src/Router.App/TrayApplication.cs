@@ -48,7 +48,9 @@ internal sealed class TrayApplication : ApplicationContext
         ArgumentNullException.ThrowIfNull(services);
         this.services = services;
         routing = services.Routing;
-        controller = compose(SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext());
+        // Only the window thread's own context: a plain SynchronizationContext, which some .NET
+        // classes install when there is none, runs handlers on the thread pool, away from the tray.
+        controller = compose(SynchronizationContext.Current as WindowsFormsSynchronizationContext ?? new WindowsFormsSynchronizationContext());
         window = new MainWindow(controller, services.Settings, new CheckPointSync(services.Scripts), services.SitesPath);
         window.AccessRequested += (_, _) => ShowAccess();
         window.DiagnosticsRequested += (_, _) => ShowDiagnostics();
