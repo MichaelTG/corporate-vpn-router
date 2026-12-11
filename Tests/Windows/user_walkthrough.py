@@ -125,7 +125,11 @@ def check_inside(title):
             return
         top = spec.wrapper_object()
         frame = top.rectangle()
+        dialogs = [w.rectangle() for w in top.children(control_type='Window')]
         for element in top.descendants():
+            box0 = element.rectangle()
+            if any(d.left <= box0.left and box0.right <= d.right and d.top <= box0.top and box0.bottom <= d.bottom for d in dialogs):
+                continue
             if element.element_info.control_type not in ('Text', 'Button', 'RadioButton', 'CheckBox', 'Edit') or not shown(element) or not element.window_text():
                 continue
             box = element.rectangle()
@@ -569,9 +573,21 @@ def main():
                 shot('crash-' + name)
             except Exception:
                 pass
+    events = subprocess.run(
+        ['powershell', '-NoProfile', '-Command',
+         "Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddHours(-1)} -ErrorAction SilentlyContinue | "
+         "Where-Object { $_.ProviderName -in '.NET Runtime','Application Error','Windows Error Reporting' } | "
+         "Format-List TimeCreated,ProviderName,Id,Message | Out-String -Width 400"],
+        capture_output=True, text=True, encoding='utf-8', errors='replace')
+    (OUT / 'windows-errors.txt').write_text(events.stdout + events.stderr, encoding='utf-8')
+    if 'Router' in events.stdout:
+        problem('Windows recorded a Router crash, see windows-errors.txt')
     log = Path(os.environ['LOCALAPPDATA']) / 'Corporate VPN Router' / 'router.log'
     if log.exists():
         shutil.copy2(log, OUT / 'router.log')
+        for line in log.read_text(encoding='utf-8', errors='replace').splitlines():
+            if ' crash: ' in line:
+                problem('Router logged a crash: ' + line[:300])
     (OUT / 'problems.txt').write_text('\n'.join(problems) + '\n', encoding='utf-8')
     note(f'{len(problems)} problems')
     return 1 if problems else 0

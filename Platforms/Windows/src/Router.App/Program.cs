@@ -28,6 +28,16 @@ internal static class Program
             return;
         }
 
+        // An error nobody caught is written to the log with its place in the code. On the
+        // window's thread Router keeps running instead of vanishing from the tray.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => Log.Write("crash", e.Exception.ToString());
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write("crash", e.ExceptionObject.ToString() ?? "unknown");
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            Log.Write("crash", e.Exception.ToString());
+            e.SetObserved();
+        };
         ApplicationConfiguration.Initialize();
         var layout = EngineLayout.BesideApplication();
         var scripts = new EngineScripts(layout);
