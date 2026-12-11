@@ -123,6 +123,29 @@ public class AccessWindowTests
         });
     }
 
+    /// <summary>
+    /// Version 0.2.8 on a real Windows desktop: the file gave db2.corp.example the short name
+    /// «db», the import showed it, and «Сохранить» was refused by the engine without naming the rule.
+    /// </summary>
+    [Fact]
+    public void A_short_name_the_engine_refuses_is_left_out_at_import_and_named()
+    {
+        WithWindow(Profile([Rule("superset.corp.example")], []), window =>
+        {
+            window.ImportFile(Write("rules-from-mac.json", FromMac));
+
+            var table = Table(window);
+            Assert.Equal(16, Rows(table).Count);
+            Assert.Equal("—", Alias(table, "db2.corp.example"));
+            Assert.Equal("pg", Alias(table, "pg.corp.example"));
+            var note = Find<Label>(window, label => label.Text.StartsWith("Правил в файле: 16.", StringComparison.Ordinal));
+            Assert.Contains("Добавлены без короткого имени: db2.corp.example (db).", note.Text, StringComparison.Ordinal);
+            AssertInside(window, note);
+            AssertOnScreen(window, table);
+            Shot(window, "access-06-short-name-left-out");
+        });
+    }
+
     [Theory]
     [InlineData("empty.json", """{"version":2,"sites":[],"beforeLogin":[],"ports":[443]}""", "В файле нет правил. Список не изменён.")]
     [InlineData("export-empty.json", """{"kind":"work-rules","sites":[],"ports":[443],"searchDomains":[]}""", "В файле нет правил. Список не изменён.")]

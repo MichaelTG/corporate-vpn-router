@@ -24,6 +24,23 @@ public sealed record WorkRule(string Domain, SiteScope Scope, TcpPorts? Tcp = nu
     /// <summary>"*.corp.example" for a rule with subdomains.</summary>
     public string Display => (Scope == SiteScope.Tree ? "*." : string.Empty) + Domain;
 
+    private static readonly string[] ReservedShortNames = ["local", "localhost", "onion", "com", "net", "org"];
+
+    /// <summary>
+    /// The engine's rule for a short name (Backend/sites.py validate): the first label of the
+    /// address, not only digits, not a reserved name, and not on an address open before login.
+    /// </summary>
+    public static bool ShortNameAllowed(string domain, string alias, IEnumerable<string> beforeLogin)
+    {
+        ArgumentNullException.ThrowIfNull(domain);
+        ArgumentNullException.ThrowIfNull(alias);
+        ArgumentNullException.ThrowIfNull(beforeLogin);
+        return alias == FirstLabel(domain)
+            && !alias.All(char.IsAsciiDigit)
+            && !ReservedShortNames.Contains(alias)
+            && !beforeLogin.Contains(domain);
+    }
+
     public static string FirstLabel(string host)
     {
         ArgumentNullException.ThrowIfNull(host);

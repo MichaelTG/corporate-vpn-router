@@ -297,6 +297,8 @@ def access_import(rules_file):
         problem('import note «Правил в файле: 16.» is not shown')
     if rows and len(rows) != len(set(rows)):
         problem('duplicate rows after import: ' + ', '.join(rows))
+    if not has_text(ACCESS, 'без короткого имени: db2.corp.example (db)'):
+        problem('the import does not say that «db» cannot be the short name of db2.corp.example')
     if rows and not any('redis.corp.example' in row for row in rows):
         problem('imported rule redis.corp.example is not in the table')
     # The same file again changes nothing.

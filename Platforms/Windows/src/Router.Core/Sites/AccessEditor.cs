@@ -338,12 +338,32 @@ public sealed class AccessEditor
 
         var next = Draft.Clone();
         next.Version = Math.Max(next.Version, incoming.Version);
+        foreach (var host in incoming.BeforeLogin.Where(host => !next.BeforeLogin.Contains(host)))
+        {
+            next.BeforeLogin.Add(host);
+        }
+
         int added = 0, updated = 0;
+        var withoutShortName = new List<string>();
         foreach (var rule in incoming.Sites)
         {
             var index = next.Sites.FindIndex(old => old.Domain == rule.Domain);
-            // A short name taken by another rule stays with that rule.
-            var imported = rule.Alias is { } alias && next.Sites.Any(old => old.Domain != rule.Domain && old.Alias == alias) ? rule with { Alias = null } : rule;
+            var imported = rule;
+            if (rule.Alias is { } alias)
+            {
+                if (next.Sites.Any(old => old.Domain != rule.Domain && old.Alias == alias))
+                {
+                    // A short name taken by another rule stays with that rule.
+                    imported = rule with { Alias = null };
+                }
+                else if (!WorkRule.ShortNameAllowed(rule.Domain, alias, next.BeforeLogin))
+                {
+                    // The engine would refuse it at «Сохранить»: left out now, and the note names it.
+                    imported = rule with { Alias = null };
+                    withoutShortName.Add(rule.Domain + " (" + alias + ")");
+                }
+            }
+
             if (index < 0)
             {
                 if (next.Sites.Count >= WorkProfile.MaxSites)
@@ -361,16 +381,25 @@ public sealed class AccessEditor
             }
         }
 
-        foreach (var host in incoming.BeforeLogin.Where(host => !next.BeforeLogin.Contains(host)))
-        {
-            next.BeforeLogin.Add(host);
-        }
-
         var suffixes = (next.SearchDomains ?? []).Concat(incoming.SearchDomains ?? []).Distinct(StringComparer.Ordinal).ToList();
         next.SearchDomains = suffixes.Count == 0 ? null : suffixes;
+
+        // A name added to «до входа» may take the short name of a rule already in the list.
+        for (var i = 0; i < next.Sites.Count; i++)
+        {
+            if (next.Sites[i] is { Alias: { } alias } rule && !WorkRule.ShortNameAllowed(rule.Domain, alias, next.BeforeLogin))
+            {
+                next.Sites[i] = rule with { Alias = null };
+                withoutShortName.Add(rule.Domain + " (" + alias + ")");
+            }
+        }
+
+        var dropped = withoutShortName.Count == 0
+            ? string.Empty
+            : " Короткое имя должно совпадать с началом адреса и не относиться к адресу до входа. Добавлены без короткого имени: " + string.Join(", ", withoutShortName) + ".";
         if (next.Equals(Draft))
         {
-            return ImportedNote(incoming.Sites.Count, 0, 0);
+            return ImportedNote(incoming.Sites.Count, 0, 0) + dropped;
         }
 
         if (added + updated > 0 && next.Version < 2 && next.Sites.Any(rule => rule.Tcp is not null || rule.Alias is not null))
@@ -379,7 +408,7 @@ public sealed class AccessEditor
         }
 
         Draft = next;
-        return ImportedNote(incoming.Sites.Count, added, updated);
+        return ImportedNote(incoming.Sites.Count, added, updated) + dropped;
     }
 
     public static string ImportedNote(int inFile, int added, int updated) =>
