@@ -23,7 +23,7 @@ import traceback
 from pathlib import Path
 
 from PIL import ImageGrab
-from pywinauto import Desktop
+from pywinauto import Desktop, mouse
 from pywinauto.keyboard import send_keys
 
 sys.stdout.reconfigure(encoding='utf-8')
@@ -175,14 +175,12 @@ def check_main(step):
 
 
 def close(title):
-    spec = window(title)
-    spec.set_focus()
-    button = spec.child_window(control_type='TitleBar').child_window(title_re='Close|Закрыть', control_type='Button')
-    if button.exists(timeout=2):
-        button.wrapper_object().click_input()
-    else:
-        press('%{F4}')
-    note('closed ' + title)
+    """The × in the window's corner, clicked with the mouse."""
+    target = window(title).wrapper_object()
+    target.set_focus()
+    rect = target.rectangle()
+    mouse.click(coords=(rect.right - 23, rect.top + 15))
+    note('clicked × of ' + title)
     time.sleep(1)
 
 
@@ -277,13 +275,19 @@ def access_by_hand():
     note('rows after adding by hand: ' + json.dumps(table_rows(), ensure_ascii=False))
 
 
+def file_dialog():
+    """Windows shows the open-file dialog inside the window that asked for it."""
+    dialog = window(ACCESS).child_window(title_re='Open|Открытие|Открыть', control_type='Window')
+    dialog.wait('visible', timeout=20)
+    return dialog
+
+
 def access_import(rules_file):
     click(ACCESS, 'Импорт…')
-    dialog = desktop.window(title_re='Open|Открытие|Открыть', control_type='Window')
-    dialog.wait('visible', timeout=20)
+    dialog = file_dialog()
     time.sleep(1)
     shot('import-dialog')
-    type_text(str(rules_file))
+    type_text(rules_file.name)
     press('{ENTER}')
     time.sleep(2)
     shot('access-imported')
@@ -297,9 +301,9 @@ def access_import(rules_file):
         problem('imported rule redis.corp.example is not in the table')
     # The same file again changes nothing.
     click(ACCESS, 'Импорт…')
-    desktop.window(title_re='Open|Открытие|Открыть', control_type='Window').wait('visible', timeout=20)
+    file_dialog()
     time.sleep(1)
-    type_text(str(rules_file))
+    type_text(rules_file.name)
     press('{ENTER}')
     time.sleep(2)
     shot('access-imported-twice')
@@ -344,8 +348,7 @@ def diagnostics():
         shot('diagnostics-log-opened')
         log_window = desktop.window(title_re='.*router.*', control_type='Window')
         if log_window.exists(timeout=2):
-            close_title = log_window.wrapper_object().window_text()
-            close(close_title)
+            close(log_window.wrapper_object().window_text())
     except Exception as error:
         problem('«Открыть журнал»: ' + repr(error))
     close(DIAGNOSTICS)
@@ -506,7 +509,10 @@ def write_rules(path):
 
 
 def main():
-    rules = write_rules(OUT.parent / 'Router-rules-from-mac.json')
+    # Where a file sent from the Mac lands, with a Cyrillic name as on the user's PC.
+    downloads = Path(os.environ['USERPROFILE']) / 'Downloads'
+    downloads.mkdir(exist_ok=True)
+    rules = write_rules(downloads / 'Router-мой-набор.json')
     steps = [install, first_window, access_by_hand, lambda: access_import(rules), access_save_and_reopen,
              diagnostics, real_engine, silent_gateway, sign_in, reopen_and_tray]
     for step in steps:

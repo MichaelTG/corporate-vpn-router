@@ -665,6 +665,13 @@ internal sealed class AccessWindow : Form
 
     // ---- File menu ----
 
+    /// <summary>Rule files usually come by mail or chat and land in «Загрузки»; the dialog starts there, not in Router's own folder.</summary>
+    private static string Downloads()
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        return Directory.Exists(folder) ? folder : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+    }
+
     private void Import()
     {
         if (editing is not null)
@@ -673,7 +680,7 @@ internal sealed class AccessWindow : Form
             return;
         }
 
-        using var dialog = new OpenFileDialog { Filter = "JSON (*.json)|*.json|Все файлы (*.*)|*.*" };
+        using var dialog = new OpenFileDialog { Filter = "JSON (*.json)|*.json|Все файлы (*.*)|*.*", InitialDirectory = Downloads() };
         if (dialog.ShowDialog(this) == DialogResult.OK)
         {
             ImportFile(dialog.FileName);
@@ -711,7 +718,7 @@ internal sealed class AccessWindow : Form
     private void Export()
     {
         editor.SetLists(beforeLogin.Text, suffixes.Text);
-        using var dialog = new SaveFileDialog { FileName = "work-rules.json", Filter = "JSON (*.json)|*.json" };
+        using var dialog = new SaveFileDialog { FileName = "work-rules.json", Filter = "JSON (*.json)|*.json", InitialDirectory = Downloads() };
         if (dialog.ShowDialog(this) != DialogResult.OK)
         {
             return;
