@@ -1,0 +1,138 @@
+"""The official Check Point client on Windows as a source of trust.
+
+The macOS build trusts the signed trac binary and the client's accepted CA
+fingerprints in HKLM_registry.data. On Windows the same facts come from:
+
+- trac.exe under Program Files, with a valid Authenticode signature by
+  Check Point Software Technologies. Program Files and HKLM are writable by
+  administrators only, as /Library is by root on macOS.
+- HKLM\\SOFTWARE\\WOW6432Node\\CheckPoint\\accepted_cn\\<CN>, value
+  "--Fingerprint--": the words the user accepted in the official client.
+  After a certificate renewal the client may keep several, separated by ";".
+
+Anything unexpected is refused; nothing here weakens the macOS checks.
+"""
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+from trust import Refused
+
+SIGNER = re.compile(r'(?:^|,\s*)O="?Check Point Software Technologies Ltd\.?"?(?:,|$)')
+CLIENT_FOLDERS = (
+    Path('CheckPoint/Endpoint Connect'),                       # Remote Access VPN client
+    Path('CheckPoint/Endpoint Security/Endpoint Connect'),     # Endpoint Security full suite
+)
+ACCEPTED_KEY = r'SOFTWARE\CheckPoint\accepted_cn'
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+_verified = {}
+
+
+def _machine_value(path, name):
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+        value, kind = winreg.QueryValueEx(key, name)
+    if kind not in (winreg.REG_SZ, winreg.REG_EXPAND_SZ) or not value:
+        raise OSError(name)
+    return value
+
+
+def program_files():
+    """Both Program Files folders, from HKLM rather than the inherited environment."""
+    folders = []
+    for name in ('ProgramFilesDir (x86)', 'ProgramFilesDir'):
+        try:
+            folders.append(Path(_machine_value(r'SOFTWARE\Microsoft\Windows\CurrentVersion', name)))
+        except OSError:
+            pass
+    return list(dict.fromkeys(folders))
+
+
+def system_root():
+    return Path(_machine_value(r'SOFTWARE\Microsoft\Windows NT\CurrentVersion', 'SystemRoot'))
+
+
+def signature(path):
+    """Authenticode status and signer subject, as Windows itself reports them."""
+    shell = system_root() / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    script = ('$s = Get-AuthenticodeSignature -LiteralPath $env:CVR_SIGNED_FILE; '
+              '[pscustomobject]@{status = [string]$s.Status; subject = [string]$s.SignerCertificate.Subject} '
+              '| ConvertTo-Json -Compress')
+    env = dict(os.environ, CVR_SIGNED_FILE=str(path))
+    try:
+        result = subprocess.run([str(shell), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                                 '-Command', script], capture_output=True, timeout=30, env=env,
+                                stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        report = json.loads(result.stdout.decode('utf-8', 'replace').strip())
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None, ''
+    return report.get('status'), report.get('subject') or ''
+
+
+def trac():
+    """The one installed trac.exe, verified as signed by Check Point."""
+    found = [folder / name / 'trac.exe' for folder in program_files() for name in CLIENT_FOLDERS]
+    found = [path for path in found if path.is_file()]
+    if not found:
+        raise Refused('OFFICIAL_CLIENT_MISSING')
+    if len(found) != 1:
+        raise Refused('OFFICIAL_CLIENT_AMBIGUOUS')
+    path = found[0]
+    meta = path.stat()
+    stamp = (meta.st_size, meta.st_mtime_ns)
+    if _verified.get(path) != stamp:
+        status, subject = signature(path)
+        if status != 'Valid' or not SIGNER.search(subject):
+            raise Refused('OFFICIAL_SIGNATURE_INVALID')
+        _verified[path] = stamp
+    return path
+
+
+def run_trac(*arguments, timeout):
+    return subprocess.run([str(trac()), *arguments], capture_output=True, timeout=timeout,
+                          stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+
+
+def accepted_fingerprints(cn):
+    """Fingerprint word lists the official client accepted for this exact CN."""
+    import winreg
+    try:
+        root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, ACCEPTED_KEY, 0,
+                              winreg.KEY_READ | winreg.KEY_WOW64_32KEY)
+    except OSError:
+        raise Refused('OFFICIAL_PIN_MISSING') from None
+    matches = []
+    with root:
+        index = 0
+        while True:
+            try:
+                name = winreg.EnumKey(root, index)
+            except OSError:
+                break
+            index += 1
+            if name.casefold() != cn.casefold():
+                continue
+            try:
+                with winreg.OpenKey(root, name) as entry:
+                    value, kind = winreg.QueryValueEx(entry, '--Fingerprint--')
+            except OSError:
+                raise Refused('OFFICIAL_PIN_MISMATCH') from None
+            if kind != winreg.REG_SZ or not isinstance(value, str):
+                raise Refused('OFFICIAL_PIN_MISMATCH')
+            matches.append(value)
+    return parse_fingerprints(matches)
+
+
+def parse_fingerprints(values):
+    """The registry values found for one CN, as lists of twelve fingerprint words."""
+    if not values:
+        raise Refused('OFFICIAL_PIN_MISSING')
+    if len(values) != 1:
+        raise Refused('OFFICIAL_PIN_MISMATCH')
+    words = [' '.join(item.split()) for item in values[0].split(';')]
+    # A partly readable value is not evidence: every item must be twelve upper-case words.
+    if not all(re.fullmatch(r'[A-Z]+(?: [A-Z]+){11}', item) for item in words):
+        raise Refused('OFFICIAL_PIN_MISMATCH')
+    return words

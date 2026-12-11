@@ -20,6 +20,11 @@ internal static class StatusTexts
     public const string TunnelClosed = "Туннель закрыт.";
     public const string AnswerSent = "Ответ отправлен. Ждём шлюз.";
     public const string LoginNotSaved = "Шлюз принял вход, но сохранить логин не удалось.";
+    public const string SavedPasswordSent = "Пароль отправлен. Ждём ответа шлюза.";
+    public const string PasswordNotSaved = "Вход подтверждён. Сохранить пароль в диспетчере учётных данных не удалось.";
+    public const string PasswordForgotten = "Пароль удалён. Введите его при следующем входе.";
+    public const string PasswordForgetFailed = "Автоподстановка отключена. Не удалось удалить запись из диспетчера учётных данных.";
+    public const string NoSavedAccount = "Сохранённого входа нет.";
     public const string SwitchingTitle = "Переключение на Router";
     public const string SwitchingNote = "Router отключает Check Point и готовит вход.";
     public const string UnknownRequest = "Неизвестный запрос шлюза.";
@@ -47,7 +52,14 @@ internal static class StatusTexts
 
     private static readonly FrozenDictionary<string, string> Failures = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["TRUST_SOURCE_NOT_PORTED"] = "Проверка шлюза в версии для Windows ещё не готова: Router пока не читает настройки Check Point на Windows. Подключение остановлено.",
+        ["TRUST_SOURCE_NOT_PORTED"] = "Проверка шлюза на этой системе не поддерживается. Подключение остановлено.",
+        ["OFFICIAL_CLIENT_MISSING"] = "Не найден клиент Check Point Endpoint Security. Router проверяет шлюз по его настройкам: установите клиент и подключитесь им один раз.",
+        ["OFFICIAL_CLIENT_AMBIGUOUS"] = "Найдено несколько установок Check Point. Router не выбирает между ними. Подключение остановлено.",
+        ["OFFICIAL_SIGNATURE_INVALID"] = "Подпись клиента Check Point не прошла проверку. Подключение остановлено.",
+        ["OFFICIAL_PIN_MISSING"] = "Клиент Check Point ещё не подтверждал этот шлюз. Подключитесь им один раз и примите отпечаток.",
+        ["OFFICIAL_PIN_MISMATCH"] = "Отпечаток шлюза не совпадает с подтверждённым в Check Point. Вход заблокирован.",
+        ["OFFICIAL_SERVICE_NOT_STARTED"] = "Служба Check Point не запущена.",
+        ["INVALID_DOMAINS"] = "Список рабочих сайтов пуст или повреждён. Откройте «Рабочие сайты…» в меню Router и сохраните список.",
         ["MFA_REPEAT_STOPPED"] = "Вход остановлен. После кода снова пришёл тот же запрос. Не повторяйте ввод. Проверьте способ входа или используйте Passkey.",
         ["OFFICIAL_VPN_NOT_IDLE"] = "Отключите официальный VPN.",
         ["SOCKS_PORT_OCCUPIED"] = "Порт 1090 занят.",

@@ -14,7 +14,7 @@ public class ConnectionControllerTests
     private readonly CountingSound sound = new();
 
     private ConnectionController Controller(IEngineLauncher? launcher = null, FakeOfficialClient? official = null) =>
-        new(launcher ?? engine, official ?? new FakeOfficialClient(), logins, sound);
+        new(launcher ?? engine, official ?? new FakeOfficialClient(), logins, new MemoryPasswords(), sound);
 
     private static async Task<ConnectionSnapshot> WaitFor(ConnectionController controller, Func<ConnectionSnapshot, bool> condition)
     {
@@ -95,12 +95,12 @@ public class ConnectionControllerTests
         using var controller = Controller();
         var attempt = controller.ConnectAsync();
 
-        engine.Emit("""{"stage":"failed","code":"TRUST_SOURCE_NOT_PORTED"}""");
+        engine.Emit("""{"stage":"failed","code":"OFFICIAL_CLIENT_MISSING"}""");
         engine.Exit(1);
         await attempt.WaitAsync(Timeout);
 
         Assert.Equal(ConnectionPhase.Failed, controller.Snapshot.Phase);
-        Assert.Equal("TRUST_SOURCE_NOT_PORTED", controller.Snapshot.FailureCode);
+        Assert.Equal("OFFICIAL_CLIENT_MISSING", controller.Snapshot.FailureCode);
         Assert.True(controller.Snapshot.CanConnect);
         Assert.Equal(0, engine.Terminated);
     }
@@ -162,7 +162,7 @@ public class ConnectionControllerTests
     public async Task Changed_is_raised_through_the_given_context()
     {
         var context = new RecordingContext();
-        using var controller = new ConnectionController(engine, new FakeOfficialClient(), logins, sound, context);
+        using var controller = new ConnectionController(engine, new FakeOfficialClient(), logins, new MemoryPasswords(), sound, context);
         controller.Changed += (_, _) => { };
         var attempt = controller.ConnectAsync();
         engine.Exit(0);

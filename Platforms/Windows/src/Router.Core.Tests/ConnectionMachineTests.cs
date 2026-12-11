@@ -12,11 +12,12 @@ public class ConnectionMachineTests
     private static readonly LoginScope Scope = new("vpn.example", "ab12", "otp");
 
     private readonly MemoryLoginBook logins = new();
+    private readonly MemoryPasswords passwords = new();
     private readonly ConnectionMachine machine;
 
     public ConnectionMachineTests()
     {
-        machine = new ConnectionMachine(logins);
+        machine = new ConnectionMachine(logins, passwords);
     }
 
     private static EngineMessage Message(string json) => EngineProtocol.Parse(Encoding.UTF8.GetBytes(json))!;
@@ -235,12 +236,12 @@ public class ConnectionMachineTests
     }
 
     [Fact]
-    public void The_unported_trust_source_has_its_own_explanation()
+    public void A_missing_check_point_client_has_its_own_explanation()
     {
         machine.Begin();
-        Apply("""{"stage":"failed","code":"TRUST_SOURCE_NOT_PORTED"}""");
+        Apply("""{"stage":"failed","code":"OFFICIAL_CLIENT_MISSING"}""");
 
-        Assert.Contains("Windows", machine.Snapshot.Note, StringComparison.Ordinal);
+        Assert.Contains("Check Point Endpoint Security", machine.Snapshot.Note, StringComparison.Ordinal);
     }
 
     [Fact]

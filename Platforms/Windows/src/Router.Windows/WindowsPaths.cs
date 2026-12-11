@@ -7,4 +7,10 @@ public static class WindowsPaths
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Corporate VPN Router");
 
     public static string LoginBook => Path.Combine(DataDirectory, "logins.json");
+
+    /// <summary>Read by the engine and ocproxy; see Backend/sites.py.</summary>
+    public static string WorkSites => Path.Combine(DataDirectory, "work-sites.json");
+
+    /// <summary>The user's own proxy setting while Router replaces it.</summary>
+    public static string ProxyRestore => Path.Combine(DataDirectory, "proxy-restore.txt");
 }

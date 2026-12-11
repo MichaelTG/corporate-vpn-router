@@ -48,7 +48,7 @@
 
 ## Ход работ
 
-**Этап 1, шаг 1 сделан.** Платформенные вызовы движка вынесены в `Backend/oslayer` (см. [ARCHITECTURE.ru.md](ARCHITECTURE.ru.md)). На Mac поведение прежнее: те же Python-тесты проходят, как до изменения, а `Tests/reload_socks.py` проходит с настоящим `ocproxy`. Реализация для Windows проверяется тестами `Tests/OSLayer` в GitHub Actions (`.github/workflows/windows.yml`). Источник доверия на Windows пока не перенесён: `trust.anchor` отказывает с кодом `TRUST_SOURCE_NOT_PORTED`.
+**Этап 1, шаг 1 сделан.** Платформенные вызовы движка вынесены в `Backend/oslayer` (см. [ARCHITECTURE.ru.md](ARCHITECTURE.ru.md)). На Mac поведение прежнее: те же Python-тесты проходят, как до изменения, а `Tests/reload_socks.py` проходит с настоящим `ocproxy`. Реализация для Windows проверяется тестами `Tests/OSLayer` в GitHub Actions (`.github/workflows/windows.yml`). Источник доверия на Windows на этом шаге ещё не был перенесён (сделано на шаге 4).
 
 **Этап 1, шаг 2 сделан.** Каркас приложения в трее на .NET 10 в `Platforms/Windows/src`: `Router.Core` (протокол движка, машина состояний, контроллер), `Router.Windows` (запуск `python.exe`, звук, заглушка клиента Check Point), `Router.App` (значок в трее и окно входа на WinForms), `Router.Core.Tests` (66 тестов). Решение собирается на Mac без ошибок и предупреждений, тесты проходят (60 прогонов подряд). Окно на Windows ещё не запускалось. Сборка и тесты .NET добавлены в `.github/workflows/windows.yml`.
 
@@ -66,4 +66,14 @@
 
 Сквозной тест `Tests/OSLayer/test_ocproxy_packets.py` играет роль шлюза: проверяет отказ политики, DNS-запрос в канал, поддельный ответ DNS и TCP SYN к полученному адресу. На Mac он проходит и с поставляемым `ocproxy`, и с пропатченным. На Windows `ocproxy.exe` ещё не запускался: это делает задание `ocproxy` в `.github/workflows/windows.yml`.
 
-**Дальше:** прогнать задание CI на Windows, затем встроенный Python и сборка установщика для первого запуска на Windows-компьютере.
+CI на Windows прошёл: `ocproxy.exe` собирается в MSYS2 и проходит тот же сквозной тест пакетов.
+
+**Этап 1, шаг 4: рабочее приложение и установщик.**
+- **Проверка шлюза.** `Backend/checkpoint_windows.py` берёт те же факты, что `trust.py` на Mac: единственный `trac.exe` в `Program Files\CheckPoint\…\Endpoint Connect` с действительной подписью Authenticode от Check Point Software Technologies и отпечаток, принятый пользователем в клиенте, из `HKLM\SOFTWARE\WOW6432Node\CheckPoint\accepted_cn\<CN>`, значение `--Fingerprint--`. Цепочку сертификатов шлюза получает сам Python, без `openssl`. Всё неожиданное — отказ с кодом.
+- **Клиент Check Point.** `WindowsOfficialClient`: окно клиента `TrGUI.exe` из той же папки и с той же подписью, владельцы порта 7779 через `GetExtendedTcpTable`, состояние сайтов через `trac info`. Клиент закрывается штатно (`WM_CLOSE`), без принудительного завершения.
+- **Сохранённый пароль.** `PasswordAttempt` перенесён из Mac без изменений правил, пароль хранится в Диспетчере учётных данных Windows, отметка «отклонён» — в `HKCU\Software\Corporate VPN Router`. В окне входа есть «Запомнить пароль», в меню — «Забыть сохранённый пароль».
+- **Рабочие сайты.** Окно «Рабочие сайты…» пишет `work-sites.json` версии 1 в том же формате. Файл версии 2 на Windows только просматривается: его правила подтверждает помощник маршрутов на Mac. Пока туннель подключён, браузеры получают PAC-скрипт с адреса 127.0.0.1: рабочие сайты идут в SOCKS5 127.0.0.1:1090, остальное напрямую. Прежняя настройка прокси сохраняется и возвращается при отключении, выходе, следующем запуске после сбоя и удалении.
+- **Сборка.** `scripts/package-windows.py` собирает папку приложения: `Router.exe` (.NET 10, self-contained, x64), `Runtime` (закреплённый по SHA-256 CPython 3.13 из python-build-standalone), `Engine` (движок, cpyvpn, `ocproxy.exe`), `Licenses`. Установщик Inno Setup ставит приложение для текущего пользователя без прав администратора.
+- **Проверка в CI.** Задание `package` собирает установщик, запускает движок из встроенного Python (без Check Point он отказывает с `OFFICIAL_CLIENT_MISSING`, а не пропускает проверку), запускает `Router.exe`, ставит, проверяет и удаляет приложение.
+
+**Не проверено без компьютера с Check Point:** формат `trac info` на Windows, расположение и вид отпечатка в реестре, имя и поведение `TrGUI.exe` при `WM_CLOSE`, сам вход и туннель. Это первый запуск на рабочем компьютере (этап 0).

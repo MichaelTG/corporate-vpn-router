@@ -3,6 +3,7 @@ using Router.Core.Engine;
 using Router.Core.Feedback;
 using Router.Core.Logins;
 using Router.Core.Official;
+using Router.Core.Passwords;
 using Router.Core.Protocol;
 
 namespace Router.Core.Connection;
@@ -30,6 +31,7 @@ public sealed class ConnectionController : IDisposable
         IEngineLauncher launcher,
         IOfficialClient official,
         ILoginBook logins,
+        IPasswordStore passwords,
         IConnectionSound sound,
         SynchronizationContext? events = null)
     {
@@ -40,7 +42,7 @@ public sealed class ConnectionController : IDisposable
         this.official = official;
         this.sound = sound;
         this.events = events;
-        machine = new ConnectionMachine(logins);
+        machine = new ConnectionMachine(logins, passwords);
     }
 
     public event EventHandler<ConnectionSnapshot>? Changed;
@@ -91,10 +93,19 @@ public sealed class ConnectionController : IDisposable
     }
 
     /// <summary>Answers the question currently shown.</summary>
-    public void Submit(string input)
+    public void Submit(string input, bool remember = false)
     {
         ArgumentNullException.ThrowIfNull(input);
-        Current()?.Inbox.Writer.TryWrite(new UserAnswer(input));
+        Current()?.Inbox.Writer.TryWrite(new UserAnswer(input, remember));
+    }
+
+    /// <summary>Forgets the saved password of the latest login. Returns the note to show.</summary>
+    public string ForgetPassword()
+    {
+        lock (gate)
+        {
+            return machine.ForgetPassword();
+        }
     }
 
     /// <summary>Stops the attempt and the engine.</summary>
@@ -165,7 +176,7 @@ public sealed class ConnectionController : IDisposable
                 effects = command switch
                 {
                     FromEngine message => machine.Apply(message.Message),
-                    UserAnswer answer => machine.Submit(answer.Input),
+                    UserAnswer answer => machine.Submit(answer.Input, answer.Remember),
                     // An engine that already reported a failure may still be running: stop it anyway.
                     StopRequested stop => machine.Cancel(stop.Reason) is { Count: > 0 } stopping ? stopping : [StopEngine.Instance],
                     _ => [],
@@ -312,7 +323,7 @@ public sealed class ConnectionController : IDisposable
 
     private sealed record FromEngine(EngineMessage Message) : Command;
 
-    private sealed record UserAnswer(string Input) : Command;
+    private sealed record UserAnswer(string Input, bool Remember) : Command;
 
     private sealed record StopRequested(string Reason) : Command;
 

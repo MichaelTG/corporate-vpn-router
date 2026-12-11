@@ -2,7 +2,7 @@
 import socket
 import subprocess
 import time
-from trust import CP, Refused, official_info
+from trust import Refused, official_info, run_trac
 
 
 def prepare(request, browser=True):
@@ -18,7 +18,7 @@ def prepare(request, browser=True):
         again=official_info()
         if again[:2]!=(host,ip) or again[2] not in ('Connected','Connecting','Reconnecting'):
             raise Refused('OFFICIAL_SELECTION_CHANGED')
-        result = subprocess.run([str(CP/'trac'), 'disconnect'], capture_output=True, timeout=12)
+        result = run_trac('disconnect', timeout=12)
         if result.returncode:
             raise Refused('OFFICIAL_DISCONNECT_FAILED')
         deadline = time.monotonic()+15

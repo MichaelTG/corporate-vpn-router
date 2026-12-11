@@ -14,6 +14,8 @@ from tls_policy import pinned_context, pin_gateway_leaf
 import oslayer
 
 CP = Path('/Library/Application Support/Checkpoint/Endpoint Connect')
+# On Windows the same facts come from trac.exe and HKLM: see checkpoint_windows.py.
+WINDOWS = oslayer.current().name == 'windows'
 DATA = oslayer.current().data_dir
 APPROVED_GATEWAY = DATA/'Provisioning/ApprovedGateway.json'
 if not APPROVED_GATEWAY.exists():
@@ -134,15 +136,22 @@ def owned(path):
         if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
             raise Refused('UNTRUSTED_OFFICIAL_DIRECTORY')
 
-def official_output():
+def run_trac(*arguments, timeout):
+    """The verified official trac: codesign on macOS, Authenticode on Windows."""
+    if WINDOWS:
+        import checkpoint_windows
+        return checkpoint_windows.run_trac(*arguments, timeout=timeout)
     trac=CP/'trac'
     owned(trac)
     vendor='anchor apple generic and certificate leaf[subject.OU] = "TZ3UEPFYKD" and identifier "trac"'
     verification=subprocess.run(['/usr/bin/codesign','--verify','--strict','-R='+vendor,str(trac)],
         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=12)
     if verification.returncode: raise Refused('OFFICIAL_SIGNATURE_INVALID')
+    return subprocess.run([str(trac),*arguments],capture_output=True,timeout=timeout)
+
+def official_output():
     try:
-        p=subprocess.run([str(trac),'info'],capture_output=True,timeout=10)
+        p=run_trac('info',timeout=10)
     except subprocess.TimeoutExpired:
         raise Refused('OFFICIAL_INFO_TIMEOUT') from None
     output=p.stdout.decode(errors='replace')
@@ -528,6 +537,10 @@ def fingerprint(der):
     return ' '.join(result)
 
 def accepted(cn,words):
+    if WINDOWS:
+        import checkpoint_windows
+        if words not in checkpoint_windows.accepted_fingerprints(cn): raise Refused('OFFICIAL_PIN_MISMATCH')
+        return
     reg=CP/'registry/HKLM_registry.data'
     owned(reg)
     s=reg.read_text()
@@ -576,21 +589,38 @@ def private_gateway_binding(host, ip, cn, sans, leaf_der):
     return reference,identity
 
 
+def presented_chain(ip, host):
+    """The chain exactly as the gateway sends it, like openssl s_client -showcerts.
+
+    Windows has no openssl binary. Certificate inventory only: the handshake is
+    not trusted here and no application data is sent; anchor() verifies below.
+    """
+    context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname=False
+    context.verify_mode=ssl.CERT_NONE
+    try:
+        with socket.create_connection((ip,443),timeout=12) as raw, context.wrap_socket(raw,server_hostname=host) as tls:
+            chain=tls.get_unverified_chain() or []
+    except (OSError, ssl.SSLError):
+        return []
+    der=[c.public_bytes(ssl._ssl.ENCODING_DER) if hasattr(c,'public_bytes') else bytes(c) for c in chain]
+    return [ssl.DER_cert_to_PEM_cert(item).strip().encode() for item in der]
+
+
 def anchor(approve, require_idle=True, resilient=False, confirm_other_ca=None, report_dns=None):
-    if oslayer.current().name != 'darwin':
-        # The Windows source of trust (Check Point settings and signature) is
-        # defined on a real machine first; see Platforms/Windows/PLAN.ru.md.
-        raise Refused('TRUST_SOURCE_NOT_PORTED')
     host,ip=site(require_idle=require_idle, report_dns=report_dns)
-    # Certificate inventory only: stdin is EOF and no application data is sent.
-    command=['/usr/bin/openssl','s_client','-connect',ip+':443','-servername',host,'-showcerts']
-    if resilient:
-        from connection_resilience import discover
-        p=discover(command,timeout=12)
+    if WINDOWS:
+        chain=presented_chain(ip,host)
     else:
-        p=subprocess.run(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,timeout=12)
-    chain=re.findall(rb'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----',p.stdout,re.S)
+        # Certificate inventory only: stdin is EOF and no application data is sent.
+        command=['/usr/bin/openssl','s_client','-connect',ip+':443','-servername',host,'-showcerts']
+        if resilient:
+            from connection_resilience import discover
+            p=discover(command,timeout=12)
+        else:
+            p=subprocess.run(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,timeout=12)
+        chain=re.findall(rb'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----',p.stdout,re.S)
     if not 2<=len(chain)<=8: raise Refused('GATEWAY_CHAIN_INCOMPLETE')
     with tempfile.TemporaryDirectory() as d:
         leaf=Path(d)/'leaf'; leaf.write_bytes(chain[0])

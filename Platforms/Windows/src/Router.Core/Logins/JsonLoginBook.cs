@@ -39,6 +39,16 @@ public sealed class JsonLoginBook : ILoginBook
         }
     }
 
+    public SavedLogin? Latest()
+    {
+        lock (gate)
+        {
+            return Load().LastOrDefault() is { } entry
+                ? new SavedLogin(new LoginScope(entry.Site, entry.Pin, entry.Realm), entry.Username)
+                : null;
+        }
+    }
+
     private List<LoginEntry> Load()
     {
         try

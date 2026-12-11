@@ -12,6 +12,7 @@ internal sealed class LoginWindow : Form
     private readonly Label promptTitle = Wrapped(FontStyle.Bold);
     private readonly Label promptDetail = Wrapped();
     private readonly TextBox input = new() { Width = ContentWidth };
+    private readonly CheckBox remember = new() { AutoSize = true, Text = "Запомнить пароль", Margin = new Padding(0, 8, 0, 0) };
     private readonly Button primary = new() { AutoSize = true, MinimumSize = new Size(120, 32) };
     private readonly Button secondary = new() { AutoSize = true, MinimumSize = new Size(120, 32) };
     private PromptRequest? shownPrompt;
@@ -32,7 +33,7 @@ internal sealed class LoginWindow : Form
         buttons.Controls.AddRange([primary, secondary]);
 
         var layout = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, Padding = new Padding(20), Dock = DockStyle.Fill };
-        layout.Controls.AddRange([title, note, promptTitle, promptDetail, input, buttons]);
+        layout.Controls.AddRange([title, note, promptTitle, promptDetail, input, remember, buttons]);
         Controls.Add(layout);
 
         AcceptButton = primary;
@@ -44,7 +45,7 @@ internal sealed class LoginWindow : Form
 
     public event EventHandler? DisconnectRequested;
 
-    public event EventHandler<string>? SubmitRequested;
+    public event EventHandler<Answer>? SubmitRequested;
 
     public void ShowAndActivate()
     {
@@ -75,9 +76,11 @@ internal sealed class LoginWindow : Form
         input.Visible = prompt is { Input: not InputMode.None };
         input.UseSystemPasswordChar = prompt?.Input == InputMode.Secret;
         input.PlaceholderText = prompt?.Placeholder ?? string.Empty;
+        remember.Visible = prompt is { CanRemember: true };
         if (fresh)
         {
             input.Clear();
+            remember.Checked = false;
         }
 
         primary.Text = prompt?.SubmitLabel ?? "Подключить";
@@ -118,13 +121,20 @@ internal sealed class LoginWindow : Form
     {
         if (shownPrompt is not null)
         {
-            var answer = input.Text;
+            var answer = new Answer(input.Text, remember.Visible && remember.Checked);
             input.Clear();
+            remember.Checked = false;
             SubmitRequested?.Invoke(this, answer);
         }
         else if (canConnect)
         {
             ConnectRequested?.Invoke(this, EventArgs.Empty);
         }
+    }
+
+    /// <summary>What the user typed. ToString never shows it.</summary>
+    internal sealed record Answer(string Text, bool Remember)
+    {
+        public override string ToString() => nameof(Answer);
     }
 }

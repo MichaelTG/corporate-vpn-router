@@ -29,7 +29,8 @@ public sealed record PromptRequest(
     string? Detail,
     string? Placeholder,
     InputMode Input,
-    string SubmitLabel);
+    string SubmitLabel,
+    bool CanRemember = false);
 
 /// <summary>Everything the window shows. Immutable: a new value means a change.</summary>
 public sealed record ConnectionSnapshot(

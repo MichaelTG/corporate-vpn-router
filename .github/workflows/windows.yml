@@ -2,9 +2,9 @@ name: Windows
 
 on:
   push:
-    paths: ['Backend/**', 'Tests/OSLayer/**', 'Platforms/Windows/**', 'ThirdParty/ocproxy*', 'ThirdParty/libevent*', 'scripts/build-ocproxy-windows.py', '.github/workflows/windows.yml']
+    paths: ['Backend/**', 'Tests/OSLayer/**', 'Platforms/Windows/**', 'ThirdParty/ocproxy*', 'ThirdParty/libevent*', 'scripts/build-ocproxy-windows.py', 'scripts/package-windows.py', 'Tests/Windows/**', '.github/workflows/windows.yml']
   pull_request:
-    paths: ['Backend/**', 'Tests/OSLayer/**', 'Platforms/Windows/**', 'ThirdParty/ocproxy*', 'ThirdParty/libevent*', 'scripts/build-ocproxy-windows.py', '.github/workflows/windows.yml']
+    paths: ['Backend/**', 'Tests/OSLayer/**', 'Platforms/Windows/**', 'ThirdParty/ocproxy*', 'ThirdParty/libevent*', 'scripts/build-ocproxy-windows.py', 'scripts/package-windows.py', 'Tests/Windows/**', '.github/workflows/windows.yml']
   workflow_dispatch:
 
 jobs:
@@ -17,6 +17,8 @@ jobs:
           python-version: '3.13'
       - name: OS layer contract tests
         run: python -B Tests/OSLayer/test_oslayer.py -v
+      - name: Check Point trust source rules
+        run: python -B Tests/OSLayer/test_checkpoint_windows.py -v
       - name: Engine modules import on Windows
         working-directory: Backend
         run: python -B -c "import oslayer, session, proxy_supervisor, policy_control; print(oslayer.current().name)"
@@ -62,3 +64,44 @@ jobs:
         run: dotnet build Router.slnx -c Release
       - name: Core tests
         run: dotnet test Router.Core.Tests/Router.Core.Tests.csproj -c Release --no-build
+
+  package:
+    needs: [ocproxy, tray]
+    runs-on: windows-latest
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ocproxy-windows-x64
+          path: native
+      - name: Inno Setup
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+      - name: Build app and installer
+        run: python -B scripts/package-windows.py native\ocproxy.exe dist --installer
+      - name: Packaged app works
+        run: python -B Tests/Windows/test_bundle.py "dist\Corporate VPN Router"
+      - name: Install, run and uninstall for this user
+        run: |
+          $setup = Get-ChildItem dist\CorporateVPNRouter-*-Setup.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\Corporate VPN Router'
+          if (-not (Test-Path "$app\Router.exe")) { throw 'Router.exe not installed' }
+          if (-not (Test-Path "$app\Runtime\python.exe")) { throw 'runtime not installed' }
+          python -B Tests/Windows/test_bundle.py $app
+          Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          Start-Sleep -Seconds 3
+          if (Test-Path "$app\Router.exe") { throw 'uninstall left Router.exe' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CorporateVPNRouter-windows-x64-setup
+          path: dist/CorporateVPNRouter-*-Setup.exe

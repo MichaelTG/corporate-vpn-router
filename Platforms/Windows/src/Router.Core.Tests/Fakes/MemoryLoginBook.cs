@@ -8,7 +8,11 @@ internal sealed class MemoryLoginBook : ILoginBook
 
     public bool FailWrites { get; set; }
 
+    private SavedLogin? latest;
+
     public string? Find(LoginScope scope) => logins.GetValueOrDefault(scope);
+
+    public SavedLogin? Latest() => latest;
 
     public void Remember(LoginScope scope, string username)
     {
@@ -18,5 +22,6 @@ internal sealed class MemoryLoginBook : ILoginBook
         }
 
         logins[scope] = username;
+        latest = new SavedLogin(scope, username);
     }
 }
