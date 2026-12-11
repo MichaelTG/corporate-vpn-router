@@ -11,9 +11,10 @@ from concurrent.futures import Future, TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from pathlib import Path
 from tls_policy import pinned_context, pin_gateway_leaf
+import oslayer
 
 CP = Path('/Library/Application Support/Checkpoint/Endpoint Connect')
-DATA = Path.home() / 'Library/Application Support/Corporate VPN Router'
+DATA = oslayer.current().data_dir
 APPROVED_GATEWAY = DATA/'Provisioning/ApprovedGateway.json'
 if not APPROVED_GATEWAY.exists():
     APPROVED_GATEWAY = Path(__file__).resolve().parent.parent/'ApprovedGateway.json'
@@ -576,6 +577,10 @@ def private_gateway_binding(host, ip, cn, sans, leaf_der):
 
 
 def anchor(approve, require_idle=True, resilient=False, confirm_other_ca=None, report_dns=None):
+    if oslayer.current().name != 'darwin':
+        # The Windows source of trust (Check Point settings and signature) is
+        # defined on a real machine first; see Platforms/Windows/PLAN.ru.md.
+        raise Refused('TRUST_SOURCE_NOT_PORTED')
     host,ip=site(require_idle=require_idle, report_dns=report_dns)
     # Certificate inventory only: stdin is EOF and no application data is sent.
     command=['/usr/bin/openssl','s_client','-connect',ip+':443','-servername',host,'-showcerts']

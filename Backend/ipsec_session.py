@@ -91,14 +91,12 @@ def socks_ready(adapter):
                 raise Refused('SOCKS_OWNER_NOT_VERIFIED')
     except (ConnectionRefusedError, TimeoutError):
         return False
-    rows = subprocess.run(['/usr/sbin/lsof', '-nP', '-a', '-iTCP:1090', '-sTCP:LISTEN', '-Fp'],
-                          capture_output=True, timeout=8).stdout.splitlines()
-    pids = [row[1:] for row in rows if row.startswith(b'p')]
+    import oslayer
+    system = oslayer.current()
+    pids = system.listener_pids(1090, timeout=8)
     if len(pids) != 1 or not pids[0].isdigit():
         raise Refused('SOCKS_OWNER_NOT_VERIFIED')
-    parent = subprocess.run(['/bin/ps', '-o', 'ppid=', '-p', pids[0].decode()],
-                            capture_output=True, timeout=4)
-    if parent.stdout.strip() != str(adapter.proc.pid).encode():
+    if system.parent_pid(int(pids[0])) != adapter.proc.pid:
         raise Refused('SOCKS_OWNER_NOT_VERIFIED')
     return True
 

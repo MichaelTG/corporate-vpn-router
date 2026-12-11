@@ -2,13 +2,15 @@
 """Single interactive SLIM session, using anonymous pipes to the menu app."""
 import asyncio
 from collections import deque
-import errno, fcntl, ipaddress, json, logging, os, signal, socket, struct, subprocess, sys, time, threading
+import ipaddress, json, logging, os, socket, struct, sys, time
 from pathlib import Path
 from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
 from trust import DATA, anchor, Refused
 from tls_policy import install as install_tls_policy, require_strict, close_control, tls_name
+import oslayer
+SYSTEM = oslayer.current()
 RESILIENT = (ROOT.parent/'ConnectionResilience.json').exists()
 RUN=DATA/'SSL'
 STATE={}
@@ -96,23 +98,16 @@ def confirm_other_ca(host,digest):
     value=request('gateway_fingerprint', 'Для '+host+' нужен другой удостоверяющий центр. Введите SHA-256 сертификата CA шлюза из доверенного канала ИТ. Если его нет, отмените вход.')
     return value.strip().replace(':','').replace(' ','').lower()==digest
 
+def run_loop(coroutine):
+    factory = SYSTEM.event_loop_factory()
+    return asyncio.run(coroutine) if factory is None else asyncio.run(coroutine, loop_factory=factory)
 def guard_parent():
-    parent=os.getppid()
-    if parent==1: os._exit(2)
-    def watch():
-        while os.getppid()==parent: time.sleep(0.25)
-        os._exit(2)
-    threading.Thread(target=watch,daemon=True).start()
+    SYSTEM.watch_parent(lambda: os._exit(2))
 class PacketDevice:
     def __init__(self):
-        self.sock, self.peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
-        # Darwin defaults to only 2 KiB per message / 4 KiB receive queue.
-        # A short TLS-certificate burst can produce ENOBUFS after two packets.
-        # These options apply to this socketpair only, never system sysctls.
-        for endpoint in (self.sock, self.peer):
-            endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
-            endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262144)
-        self.sock.setblocking(False)
+        # A private datagram link to the SOCKS worker; see oslayer.PacketChannel.
+        self.channel = SYSTEM.packet_channel()
+        self.sock = self.channel.local
         self.pending = deque()
         self.pending_bytes = 0
         self.retry = None
@@ -138,9 +133,8 @@ class PacketDevice:
                     self.counts[direction + '_dns'] += 1
 
     def read(self):
-        try:
-            data = self.sock.recv(65535)
-        except BlockingIOError:
+        data = self.channel.receive()
+        if data is None:
             return None
         # ocproxy cb_housekeeping writes a zero-length datagram every second
         # to test the parent fd. It is not an IP packet. Upstream SocketPairDev
@@ -172,7 +166,7 @@ class PacketDevice:
             try:
                 written = self.sock.send(packet)
             except OSError as error:
-                if error.errno not in (errno.EAGAIN, errno.EWOULDBLOCK, errno.ENOBUFS):
+                if not self.channel.would_block(error):
                     raise
                 self.counts['backpressure_events'] += 1
                 if self.transport:
@@ -190,8 +184,7 @@ class PacketDevice:
         if self.retry:
             self.retry.cancel()
         self.pending.clear()
-        self.sock.close()
-        self.peer.close()
+        self.channel.close()
 
     def fileno(self):
         return self.sock.fileno()
@@ -232,31 +225,26 @@ class PacketVNA:
     def up(self):
         if self.is_up or not self.dns or not self.addr:
             raise RuntimeError('INVALID_PACKET_CONFIGURATION')
-        lifetime_read, self.lifetime = os.pipe()
-        packet_fd = self.dev.peer.fileno()
-        env = {'VPNFD': str(packet_fd), 'INTERNAL_IP4_ADDRESS': self.addr,
+        self.lifetime = SYSTEM.lifeline()
+        lifetime_end, packet_end = self.lifetime.child_end(), self.dev.channel.child_end()
+        env = {'VPNFD': str(packet_end.token), 'INTERNAL_IP4_ADDRESS': self.addr,
                'INTERNAL_IP4_DNS': ' '.join(self.dns), 'INTERNAL_IP4_MTU': '1400'}
         if 'CVR_RDP_HOST' in os.environ:
             env['CVR_RDP_HOST'] = os.environ['CVR_RDP_HOST']
-        self.proc = subprocess.Popen([sys.executable, '-I', '-B', str(ROOT / 'proxy_supervisor.py'), str(lifetime_read)],
-            pass_fds=(packet_fd, lifetime_read), env=env, start_new_session=True,
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        os.close(lifetime_read)
-        self.dev.peer.close()
+        self.proc = SYSTEM.spawn_worker([sys.executable, '-I', '-B', str(ROOT / 'proxy_supervisor.py'), str(lifetime_end.token)],
+            env, (packet_end, lifetime_end), group=True)
+        self.lifetime.release_child_end()
+        self.dev.channel.release_child_end()
         self.is_up = True
         status('socks_starting', socks_port=1090, corporate_dns_count=len(self.dns), search_domains=getattr(self, "search_domains", []))
 
     def close(self):
         self.is_up = False
         if self.lifetime is not None:
-            os.close(self.lifetime)
+            self.lifetime.close()
             self.lifetime = None
         if self.proc:
-            try:
-                self.proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                os.killpg(self.proc.pid, signal.SIGTERM)
-                self.proc.wait(timeout=3)
+            SYSTEM.stop_worker(self.proc, timeout=3)
         self.dev.close()
 
 
@@ -269,8 +257,7 @@ async def dataplane(session, address, context, client, ranges):
     def signal_stop():
         STATE['close_reason'] = 'local_signal'
         stop.set()
-    loop.add_signal_handler(signal.SIGINT, signal_stop)
-    loop.add_signal_handler(signal.SIGTERM, signal_stop)
+    SYSTEM.on_stop(loop, signal_stop)
     def safe_async_error(_loop, details):
         error = details.get('exception')
         status('dataplane_error', error_type=type(error).__name__ if error else 'ASYNC_ERROR')
@@ -334,11 +321,9 @@ async def dataplane(session, address, context, client, ranges):
                     await writer.wait_closed()
                     if greeting != b'\x05\x00':
                         raise RuntimeError('BAD_SOCKS_GREETING')
-                    ids=subprocess.run(['/usr/sbin/lsof','-nP','-a','-iTCP:1090','-sTCP:LISTEN','-Fp'],capture_output=True,timeout=8).stdout.splitlines()
-                    ids=[row for row in ids if row.startswith(b'p')]
-                    if len(ids)!=1 or not ids[0][1:].isdigit(): raise Refused('SOCKS_OWNER_NOT_VERIFIED')
-                    parent=subprocess.run(['/bin/ps','-o','ppid=','-p',ids[0][1:].decode()],capture_output=True,timeout=4)
-                    if parent.stdout.strip()!=str(adapter.proc.pid).encode(): raise Refused('SOCKS_OWNER_NOT_VERIFIED')
+                    ids=SYSTEM.listener_pids(1090,timeout=8)
+                    if len(ids)!=1 or not ids[0].isdigit(): raise Refused('SOCKS_OWNER_NOT_VERIFIED')
+                    if SYSTEM.parent_pid(int(ids[0]))!=adapter.proc.pid: raise Refused('SOCKS_OWNER_NOT_VERIFIED')
                     ready = True
                     status('connected', socks_port=1090)
                 except ConnectionRefusedError:
@@ -385,8 +370,7 @@ def main():
         status = traced_status
     guard_parent()
     RUN.mkdir(parents=True,mode=0o700,exist_ok=True)
-    lock=(RUN/'instance.lock').open('a')
-    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    lock=SYSTEM.lock_instance(RUN/'instance.lock')
     if RESILIENT:
         import connection_resilience
         def report_transport(name, fields):
@@ -483,7 +467,7 @@ def main():
         ranges=utils.get_ranges(session.auth_obj.url,session.auth_obj.sid)
         status('ranges_received')
         close_control()
-        asyncio.run(dataplane(session,address,context,client,ranges))
+        run_loop(dataplane(session,address,context,client,ranges))
     except BaseException:
         STATE.setdefault('failure_stage', STATE.get('stage'))
         raise
