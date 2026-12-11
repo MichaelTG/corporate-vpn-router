@@ -107,6 +107,10 @@ def preview():
 
 
 def main():
+    # The window talks UTF-8 whatever the console code page is.
+    sys.stdin.reconfigure(encoding='utf-8')
+    sys.stdout.reconfigure(encoding='utf-8')
+    sys.stderr.reconfigure(encoding='utf-8')
     DATA.mkdir(parents=True, exist_ok=True)
     command = sys.argv[1:2]
     if command == ['preview']:

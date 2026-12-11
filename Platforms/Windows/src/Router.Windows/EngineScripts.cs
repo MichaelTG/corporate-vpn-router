@@ -13,7 +13,7 @@ public sealed record ScriptResult(int Code, string Output)
 }
 
 /// <summary>
-/// Runs scripts of the bundled engine with <c>python.exe -I -B</c>, no console window
+/// Runs scripts of the bundled engine with <c>python.exe -I -X utf8 -B</c>, no console window
 /// and the minimal environment, as the macOS app runs Engine/*.py.
 /// </summary>
 public sealed class EngineScripts(EngineLayout layout)
@@ -115,14 +115,13 @@ public sealed class EngineScripts(EngineLayout layout)
             info.StandardInputEncoding = Utf8;
         }
 
-        foreach (var argument in (string[])["-I", "-B", PathOf(script), .. arguments])
+        // -X utf8: pipes are UTF-8 on both sides. -I ignores PYTHONIOENCODING, so it cannot be used here.
+        foreach (var argument in (string[])["-I", "-X", "utf8", "-B", PathOf(script), .. arguments])
         {
             info.ArgumentList.Add(argument);
         }
 
         PythonEngineLauncher.UseMinimalEnvironment(info);
-        // Python prints UTF-8 to a pipe on Windows only when asked to.
-        info.Environment["PYTHONIOENCODING"] = "utf-8";
         return info;
     }
 }

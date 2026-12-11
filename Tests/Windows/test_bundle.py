@@ -60,8 +60,9 @@ def main():
     print('Check Point report on a clean machine:', found['official'])
 
     def script(name, *args, stdin=None):
-        result = subprocess.run([str(python), '-I', '-B', str(app / 'Engine' / name), *args], input=stdin,
-                                capture_output=True, text=True, encoding='utf-8', env=dict(env, PYTHONIOENCODING='utf-8'), timeout=120)
+        # The same command line EngineScripts uses.
+        result = subprocess.run([str(python), '-I', '-X', 'utf8', '-B', str(app / 'Engine' / name), *args], input=stdin,
+                                capture_output=True, text=True, encoding='utf-8', env=env, timeout=120)
         return result.returncode, result.stdout.strip(), result.stderr
 
     code, out, err = script('checkpoint_sync.py')
