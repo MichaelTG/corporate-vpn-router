@@ -2,9 +2,9 @@ name: Windows
 
 on:
   push:
-    paths: ['Backend/**', 'Tests/OSLayer/**', 'Platforms/Windows/**', '.github/workflows/windows.yml']
+    paths: ['Backend/**', 'Tests/OSLayer/**', 'Platforms/Windows/**', 'ThirdParty/ocproxy*', 'ThirdParty/libevent*', 'scripts/build-ocproxy-windows.py', '.github/workflows/windows.yml']
   pull_request:
-    paths: ['Backend/**', 'Tests/OSLayer/**', 'Platforms/Windows/**', '.github/workflows/windows.yml']
+    paths: ['Backend/**', 'Tests/OSLayer/**', 'Platforms/Windows/**', 'ThirdParty/ocproxy*', 'ThirdParty/libevent*', 'scripts/build-ocproxy-windows.py', '.github/workflows/windows.yml']
   workflow_dispatch:
 
 jobs:
@@ -20,6 +20,30 @@ jobs:
       - name: Engine modules import on Windows
         working-directory: Backend
         run: python -B -c "import oslayer, session, proxy_supervisor, policy_control; print(oslayer.current().name)"
+
+  ocproxy:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: make patch mingw-w64-x86_64-gcc mingw-w64-x86_64-python
+      - name: Build ocproxy.exe
+        shell: msys2 {0}
+        run: python scripts/build-ocproxy-windows.py ocproxy.exe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Packets cross the oslayer channel
+        env:
+          OCPROXY: ${{ github.workspace }}\ocproxy.exe
+        run: python -B Tests/OSLayer/test_ocproxy_packets.py -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ocproxy-windows-x64
+          path: ocproxy.exe
 
   tray:
     runs-on: windows-latest

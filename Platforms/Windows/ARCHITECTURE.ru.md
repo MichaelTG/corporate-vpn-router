@@ -30,7 +30,7 @@ flowchart LR
 | Модель состояния окна | внутри `BetaMenu` | `Router.Core`: состояние, протокол движка, без UI | пользователь |
 | Движок входа | `Backend/session.py` | тот же файл | пользователь |
 | Системный слой движка | `oslayer/darwin.py` | `oslayer/windows.py` | пользователь |
-| SOCKS | `ocproxy` | `ocproxy.exe` (mingw-w64, Winsock) | пользователь |
+| SOCKS | `ocproxy` | `ocproxy.exe`: тот же исходник и патч политики плюс `ocproxy-windows.patch`, сборка mingw-w64 | пользователь |
 | Выборочная маршрутизация | `RouteHelper` + `sing-box` + `utun73` | служба `Router.Service` + `sing-box` + Wintun + NRPT | LocalSystem |
 | Пароль | Связка ключей | Диспетчер учётных данных (DPAPI) | пользователь |
 | Обновления | Sparkle | WinSparkle, подпись EdDSA | пользователь |
