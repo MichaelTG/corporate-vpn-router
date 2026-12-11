@@ -39,6 +39,7 @@ internal sealed class AccessWindow : Form
         MultiSelect = false,
         AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
         BackgroundColor = SystemColors.Window,
+        ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
     };
     private readonly Button editButton = Button0("Изменить");
     private readonly Button deleteButton = Button0("Удалить");

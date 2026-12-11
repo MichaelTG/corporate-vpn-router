@@ -19,7 +19,7 @@ internal sealed class MainWindow : Form
     // itself, stopped painting and left copies of rows behind.
     internal const int Left0 = 22;
     internal const int ContentWidth = 476;
-    internal static readonly Size WindowSize = new(Left0 * 2 + ContentWidth, 506);
+    internal static readonly Size WindowSize = new(Left0 * 2 + ContentWidth, 520);
     private const int NoteHeight = 80;
     private const int SyncNoteHeight = 150;
     private const string Project = "https://github.com/GeoKhv/corporate-vpn-router";
@@ -43,17 +43,17 @@ internal sealed class MainWindow : Form
     private readonly Button forget = Button0("Забыть пароль", 370, 0, 106, 30);
     private readonly Panel loginForm = Box(194, 32);
     private readonly TextBox loginDraft = new() { Bounds = new Rectangle(70, 1, 300, 28), PlaceholderText = "Рабочий логин", Font = new Font("Segoe UI", 11f) };
-    private readonly Panel promptBox = Box(232, 172);
+    private readonly Panel promptBox = Box(232, 188);
     private readonly Label promptTitle = Fixed(0, 0, ContentWidth, 24, new Font("Segoe UI", 10f, FontStyle.Bold));
-    private readonly Label promptDetail = Fixed(0, 26, ContentWidth, 56);
+    private readonly Label promptDetail = Fixed(0, 26, ContentWidth, 64);
     private readonly TextBox input = new() { Bounds = new Rectangle(0, 84, 300, 28), Font = new Font("Segoe UI", 11f) };
     private readonly CheckBox remember = new() { Text = "Сохранить пароль в диспетчере учётных данных Windows", Bounds = new Rectangle(0, 116, ContentWidth, 22) };
     private readonly Button submit = Button0("Продолжить", 0, 140, 150, 32);
     private readonly Button useCode = Button0("Войти с кодом и паролем", Left0, 232, 230, 30);
-    private readonly Panel syncActions = Box(412, 36);
+    private readonly Panel syncActions = Box(426, 36);
     private readonly Button syncOpen = Button0("Открыть Check Point", 0, 0, 200, 34);
     private readonly Button syncContinue = Button0("Продолжить", 0, 0, 200, 34);
-    private readonly Panel mainActions = Box(412, 36);
+    private readonly Panel mainActions = Box(426, 36);
     private readonly Button primary = Button0("Подключить", 0, 0, 226, 34);
     private readonly System.Windows.Forms.Timer syncTimer = new() { Interval = 3000 };
     private readonly System.Windows.Forms.Timer clock = new() { Interval = 1000 };
@@ -338,13 +338,13 @@ internal sealed class MainWindow : Form
     private void AddFooter()
     {
         var small = new Font("Segoe UI", 8f);
-        var motto = Fixed(Left0, 462, ContentWidth, 18, small);
+        var motto = Fixed(Left0, 476, ContentWidth, 18, small);
         motto.Text = "Trust me, I'm an engineer.";
         motto.ForeColor = SystemColors.GrayText;
-        var author = new Label { Text = "Made by @geokhv ·", AutoSize = true, Font = small, ForeColor = SystemColors.GrayText, Location = new Point(Left0, 480) };
-        var github = new LinkLabel { Text = "GitHub", AutoSize = true, Font = small, Location = new Point(Left0 + 110, 480) };
+        var author = new Label { Text = "Made by @geokhv ·", AutoSize = true, Font = small, ForeColor = SystemColors.GrayText, Location = new Point(Left0, 494) };
+        var github = new LinkLabel { Text = "GitHub", AutoSize = true, Font = small, Location = new Point(Left0 + 110, 494) };
         github.LinkClicked += (_, _) => Browser.Open(Project);
-        var version = new Label { Text = "· v" + Application.ProductVersion.Split('+')[0], AutoSize = true, Font = small, ForeColor = SystemColors.GrayText, Location = new Point(Left0 + 160, 480) };
+        var version = new Label { Text = "· v" + Application.ProductVersion.Split('+')[0], AutoSize = true, Font = small, ForeColor = SystemColors.GrayText, Location = new Point(Left0 + 160, 494) };
         Controls.AddRange([motto, author, github, version]);
 
         // Single-line labels size themselves once; nothing else depends on their size.
