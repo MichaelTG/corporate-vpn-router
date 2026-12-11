@@ -18,6 +18,7 @@ internal sealed class WorkSitesWindow : Form
     {
         this.path = path;
         Text = "Рабочие сайты";
+        Icon = TrayIcons.Application();
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -41,6 +42,9 @@ internal sealed class WorkSitesWindow : Form
         Controls.Add(layout);
         save.Click += (_, _) => Save();
     }
+
+    /// <summary>The list was saved; an open tunnel can use it at once.</summary>
+    public event EventHandler? Saved;
 
     public void ShowAndActivate()
     {
@@ -88,7 +92,8 @@ internal sealed class WorkSitesWindow : Form
             var next = current.With(sites.Text.Replace("\r", string.Empty, StringComparison.Ordinal), ports.Text);
             next.Save(path);
             current = next;
-            status.Text = "Сохранено. Новый список действует со следующего подключения.";
+            status.Text = "Сохранено.";
+            Saved?.Invoke(this, EventArgs.Empty);
         }
         catch (FormatException error)
         {

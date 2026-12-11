@@ -16,11 +16,30 @@ public sealed class PythonEngineLauncher : IEngineLauncher
         ["SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "USERNAME", "TEMP", "TMP"];
 
     private readonly EngineLayout layout;
+    private readonly DiagnosticLog? log;
 
-    public PythonEngineLauncher(EngineLayout layout)
+    /// <param name="log">Receives the engine's stderr: crashes only, never answers or passwords.</param>
+    public PythonEngineLauncher(EngineLayout layout, DiagnosticLog? log = null)
     {
         ArgumentNullException.ThrowIfNull(layout);
         this.layout = layout;
+        this.log = log;
+    }
+
+    /// <summary>The same minimal environment for every bundled Python process.</summary>
+    public static void UseMinimalEnvironment(ProcessStartInfo info)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+        info.Environment.Clear();
+        foreach (var name in PassedVariables)
+        {
+            if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } value)
+            {
+                info.Environment[name] = value;
+            }
+        }
+
+        info.Environment["PATH"] = Environment.SystemDirectory;
     }
 
     public IEngineProcess Start(EngineStartOptions options)
@@ -51,16 +70,7 @@ public sealed class PythonEngineLauncher : IEngineLauncher
             info.ArgumentList.Add("--browser");
         }
 
-        info.Environment.Clear();
-        foreach (var name in PassedVariables)
-        {
-            if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } value)
-            {
-                info.Environment[name] = value;
-            }
-        }
-
-        info.Environment["PATH"] = Environment.SystemDirectory;
+        UseMinimalEnvironment(info);
 
         var process = new Process { StartInfo = info };
         try
@@ -74,7 +84,14 @@ public sealed class PythonEngineLauncher : IEngineLauncher
         }
 
         // The engine keeps stderr for crashes only. Drain it so it never blocks.
-        process.ErrorDataReceived += static (_, _) => { };
+        var sink = log;
+        process.ErrorDataReceived += (_, line) =>
+        {
+            if (line.Data is { Length: > 0 } text)
+            {
+                sink?.Write("engine", text);
+            }
+        };
         process.BeginErrorReadLine();
         return new PythonEngineProcess(process);
     }

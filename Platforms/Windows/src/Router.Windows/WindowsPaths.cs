@@ -12,5 +12,7 @@ public static class WindowsPaths
     public static string WorkSites => Path.Combine(DataDirectory, "work-sites.json");
 
     /// <summary>The user's own proxy setting while Router replaces it.</summary>
+    public static string Log => Path.Combine(DataDirectory, "router.log");
+
     public static string ProxyRestore => Path.Combine(DataDirectory, "proxy-restore.txt");
 }

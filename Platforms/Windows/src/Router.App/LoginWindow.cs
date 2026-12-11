@@ -21,6 +21,7 @@ internal sealed class LoginWindow : Form
     public LoginWindow()
     {
         Text = "Corporate VPN Router";
+        Icon = TrayIcons.Application();
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;

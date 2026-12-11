@@ -106,6 +106,37 @@ public sealed partial class BrowserRouting : IDisposable
         }
     }
 
+    /// <summary>Rebuilds the script from the saved list. Browsers read it again at once.</summary>
+    public void Reload()
+    {
+        lock (gate)
+        {
+            if (listener is null)
+            {
+                return;
+            }
+
+            try
+            {
+                var sites = WorkSites.Load(sitesPath);
+                if (sites.Sites.Count > 0)
+                {
+                    script = Encoding.UTF8.GetBytes(PacScript.For(sites, SocksPort));
+                }
+            }
+            catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException)
+            {
+                return;
+            }
+
+            using var key = Registry.CurrentUser.CreateSubKey(SettingsKey);
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            // A new address makes browsers drop their cached copy.
+            key.SetValue(AutoConfig, $"http://127.0.0.1:{port}/router.pac?{Environment.TickCount64}", RegistryValueKind.String);
+            Announce();
+        }
+    }
+
     public void Stop()
     {
         lock (gate)

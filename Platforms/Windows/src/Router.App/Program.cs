@@ -24,13 +24,19 @@ internal static class Program
 
         ApplicationConfiguration.Initialize();
         using var routing = new BrowserRouting(WindowsPaths.WorkSites, WindowsPaths.ProxyRestore);
-        using var tray = new TrayApplication(Compose, routing, WindowsPaths.WorkSites);
+        var layout = EngineLayout.BesideApplication();
+        using var tray = new TrayApplication(
+            ui => Compose(ui, layout),
+            new TrayServices(routing, WindowsPaths.WorkSites, Log, new CheckPointReport(layout)));
+        Log.Write("router", "started " + Application.ProductVersion);
         Application.Run(tray);
     }
 
+    private static readonly DiagnosticLog Log = new(WindowsPaths.Log);
+
     /// <summary>The composition root: the only place that picks concrete Windows classes.</summary>
-    private static ConnectionController Compose(SynchronizationContext ui) => new(
-        new PythonEngineLauncher(EngineLayout.BesideApplication()),
+    private static ConnectionController Compose(SynchronizationContext ui, EngineLayout layout) => new(
+        new PythonEngineLauncher(layout, Log),
         new WindowsOfficialClient(),
         new JsonLoginBook(WindowsPaths.LoginBook),
         new CredentialManagerPasswords(),

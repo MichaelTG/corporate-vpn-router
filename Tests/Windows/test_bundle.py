@@ -47,6 +47,15 @@ def main():
     assert code == 'OFFICIAL_CLIENT_MISSING', code
     print('engine refuses without Check Point:', code)
 
+    report = data / 'checkpoint.json'
+    result = subprocess.run([str(python), '-I', '-B', str(app / 'Engine/checkpoint_windows_diagnostic.py'), str(report)],
+                            capture_output=True, text=True, env=env, timeout=180)
+    assert result.returncode == 0, result.stderr
+    found = json.loads(report.read_text(encoding='utf-8'))
+    assert found['official'] == {'trac': 'OFFICIAL_CLIENT_MISSING'}, found['official']
+    assert found['installs'] == [] and 'accepted_cn' in found, found
+    print('Check Point report on a clean machine:', found['official'])
+
     process = subprocess.Popen([str(app / 'Router.exe')])
     try:
         time.sleep(10)
