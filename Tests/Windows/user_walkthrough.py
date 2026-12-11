@@ -26,6 +26,8 @@ from PIL import ImageGrab
 from pywinauto import Desktop
 from pywinauto.keyboard import send_keys
 
+sys.stdout.reconfigure(encoding='utf-8')
+sys.stderr.reconfigure(encoding='utf-8')
 SETUP = Path(sys.argv[1]).resolve()
 OUT = Path(sys.argv[2]).resolve()
 OUT.mkdir(parents=True, exist_ok=True)
@@ -217,7 +219,7 @@ def install():
     for page in range(10):
         time.sleep(1.5)
         shot(f'installer-page-{page + 1}')
-        accept = wizard.child_window(title_re='.*принимаю.*', control_type='RadioButton')
+        accept = wizard.child_window(title_re='^Я принимаю.*', control_type='RadioButton')
         if accept.exists(timeout=0.5) and not accept.wrapper_object().is_selected():
             accept.wrapper_object().click_input()
             note('accepted the license')
