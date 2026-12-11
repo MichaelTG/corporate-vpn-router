@@ -20,8 +20,20 @@ import trust
 QUIET = {'OFFICIAL_SITE_AMBIGUOUS', 'OFFICIAL_STATE_UNKNOWN', 'OFFICIAL_OTHER_SITE_ACTIVE'}
 
 
+def installed():
+    if not trust.WINDOWS:
+        return (trust.CP/'trac').exists()
+    import checkpoint_windows
+    try:
+        checkpoint_windows.trac()
+    except trust.Refused as error:
+        if str(error) == 'OFFICIAL_CLIENT_MISSING':
+            return False
+    return True
+
+
 def status():
-    if not (trust.CP/'trac').exists():
+    if not installed():
         return dict(state='missing')
     saved = (trust.DATA/'ssl-site.json').exists()
     try:

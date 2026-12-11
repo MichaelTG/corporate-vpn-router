@@ -268,13 +268,52 @@ class _Tcp6Row(ctypes.Structure):
 def _tcp_listeners(family: int):
     """(local address bytes, port, pid) for every TCP listener of ``family``."""
     TCP_TABLE_OWNER_PID_LISTENER = 3
+    for entry in _tcp_rows(family, TCP_TABLE_OWNER_PID_LISTENER):
+        port = socket.ntohs(entry.dwLocalPort & 0xFFFF)
+        if family == socket.AF_INET:
+            address = entry.dwLocalAddr.to_bytes(4, 'little')
+        else:
+            address = bytes(entry.ucLocalAddr)
+        yield address, port, entry.dwOwningPid
+
+
+def loopback_connection_owner(local_port: int, remote_port: int):
+    """PID of the established IPv4 loopback connection local_port -> remote_port, or None."""
+    TCP_TABLE_OWNER_PID_CONNECTIONS, ESTABLISHED = 4, 5
+    loopback = int.from_bytes(socket.inet_aton('127.0.0.1'), 'little')
+    owners = {entry.dwOwningPid for entry in _tcp_rows(socket.AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS)
+              if entry.dwState == ESTABLISHED and entry.dwLocalAddr == loopback and entry.dwRemoteAddr == loopback
+              and socket.ntohs(entry.dwLocalPort & 0xFFFF) == local_port
+              and socket.ntohs(entry.dwRemotePort & 0xFFFF) == remote_port}
+    return owners.pop() if len(owners) == 1 else None
+
+
+def process_image(pid: int):
+    """Full path of a process image, or None."""
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    k = _kernel32()
+    k.OpenProcess.restype = wintypes.HANDLE
+    handle = k.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return None
+    try:
+        size = wintypes.DWORD(32768)
+        buffer = ctypes.create_unicode_buffer(size.value)
+        if not k.QueryFullProcessImageNameW(wintypes.HANDLE(handle), 0, buffer, ctypes.byref(size)):
+            return None
+        return buffer.value
+    finally:
+        k.CloseHandle(wintypes.HANDLE(handle))
+
+
+def _tcp_rows(family: int, table_class: int):
     NO_ERROR, ERROR_INSUFFICIENT_BUFFER = 0, 122
     api = _iphlpapi()
     size = wintypes.DWORD(0)
     for _ in range(5):
         buffer = ctypes.create_string_buffer(max(size.value, 4))
         result = api.GetExtendedTcpTable(buffer, ctypes.byref(size), False, family,
-                                         TCP_TABLE_OWNER_PID_LISTENER, 0)
+                                         table_class, 0)
         if result == NO_ERROR:
             break
         if result != ERROR_INSUFFICIENT_BUFFER:
@@ -285,13 +324,7 @@ def _tcp_listeners(family: int):
     row = _Tcp4Row if family == socket.AF_INET else _Tcp6Row
     rows = ctypes.cast(ctypes.addressof(buffer) + ctypes.sizeof(wintypes.DWORD), ctypes.POINTER(row))
     for i in range(count):
-        entry = rows[i]
-        port = socket.ntohs(entry.dwLocalPort & 0xFFFF)
-        if family == socket.AF_INET:
-            address = entry.dwLocalAddr.to_bytes(4, 'little')
-        else:
-            address = bytes(entry.ucLocalAddr)
-        yield address, port, entry.dwOwningPid
+        yield rows[i]
 
 
 class WindowsSystem(System):

@@ -2,7 +2,6 @@
 import asyncio
 import os
 import socket
-import fcntl
 import ipaddress
 import json
 import re
@@ -15,8 +14,11 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sites import system_hosts, validate, allowed_tcp
 from policy_control import bind_control, HTTP_CONTROL, SOCKS_CONTROL
+import oslayer
 
-DATA = Path.home() / 'Library/Application Support/Corporate VPN Router'
+SYSTEM = oslayer.current()
+WINDOWS = SYSTEM.name == 'windows'
+DATA = SYSTEM.data_dir if WINDOWS else Path.home() / 'Library/Application Support/Corporate VPN Router'
 ADDRESS = '127.0.0.1'
 PORT = 1091
 LIMIT = 65536
@@ -47,7 +49,22 @@ def is_work(cfg, host):
         for row in cfg['sites'])
 
 
+def _windows_worker_identity():
+    with SYSTEM.control_client(SOCKS_CONTROL, 4) as client:
+        client.sendall(b'P')
+        return client.recv(32)
+
+
 async def worker_identity():
+    if WINDOWS:
+        # The SOCKS worker's control endpoint is a keyed loopback socket on Windows.
+        try:
+            pid = await asyncio.wait_for(asyncio.to_thread(_windows_worker_identity), 5)
+        except (OSError, ValueError, KeyError) as exc:
+            raise OSError('no verified tunnel') from exc
+        if not pid.isdigit() or int(pid) < 2:
+            raise OSError('no verified tunnel')
+        return pid
     reader, writer = await asyncio.open_unix_connection(SOCKS_CONTROL)
     try:
         writer.write(b'P')
@@ -146,13 +163,16 @@ class Router:
         if command != b'S':
             writer.close()
             return
+        writer.write(b"1" if await self.barrier() else b"0")
+        writer.close()
+
+    async def barrier(self):
         stale = self.refresh()
         # A watcher may have initiated cancellation just before this barrier.
         stale.extend(t for t in self.clients if t.cancelling() and t not in stale)
         if stale:
             await asyncio.gather(*stale, return_exceptions=True)
-        writer.write(b"1" if self.config else b"0")
-        writer.close()
+        return bool(self.config)
 
     async def watch(self):
         while True:
@@ -314,7 +334,50 @@ def launchd_listener():
     return listener
 
 
+def windows_control(router, loop, stop):
+    """The save barrier ('S') over the keyed loopback control endpoint."""
+    import select
+    control = SYSTEM.control_server(HTTP_CONTROL)
+    try:
+        while not stop.is_set():
+            ready, _, _ = select.select([control.fileno()], [], [], .5)
+            if not ready:
+                continue
+            client = control.accept()
+            if client is None:
+                continue
+            with client:
+                try:
+                    client.settimeout(2)
+                    if client.recv(1) == b'S':
+                        ok = asyncio.run_coroutine_threadsafe(router.barrier(), loop).result(6)
+                        client.sendall(b'1' if ok else b'0')
+                except (OSError, TimeoutError, asyncio.TimeoutError):
+                    pass
+    finally:
+        control.close()
+
+
+async def main_windows():
+    import threading
+    os.chdir(DATA)
+    lock = SYSTEM.lock_instance(DATA / 'http-router.lock')
+    router = Router(DATA / 'work-sites.json')
+    router.refresh()
+    server = await asyncio.start_server(router.handle, ADDRESS, PORT, limit=LIMIT)
+    stop = threading.Event()
+    thread = threading.Thread(target=windows_control, args=(router, asyncio.get_running_loop(), stop), daemon=True)
+    thread.start()
+    try:
+        async with server:
+            await asyncio.gather(router.watch(), server.serve_forever())
+    finally:
+        stop.set()
+        del lock
+
+
 async def main(launchd=False):
+    import fcntl
     os.umask(0o077)
     os.chdir(DATA)
     lock = open('http-router.lock','a')
@@ -329,4 +392,7 @@ async def main(launchd=False):
 
 
 if __name__ == '__main__':
-    asyncio.run(main(launchd=sys.argv[1:]==['--launchd']))
+    if WINDOWS:
+        asyncio.run(main_windows(), loop_factory=SYSTEM.event_loop_factory())
+    else:
+        asyncio.run(main(launchd=sys.argv[1:]==['--launchd']))

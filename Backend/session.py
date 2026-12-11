@@ -2,7 +2,7 @@
 """Single interactive SLIM session, using anonymous pipes to the menu app."""
 import asyncio
 from collections import deque
-import ipaddress, json, logging, os, socket, struct, sys, time
+import ipaddress, json, logging, os, re, socket, struct, sys, time
 from pathlib import Path
 from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parent
@@ -436,7 +436,11 @@ def main():
             from browser_auth import authenticate
             def launch(url):
                 handler = request('browser', '', url=url)
-                if not handler.startswith('/') or not handler.endswith('.app'):
+                if SYSTEM.name == 'windows':
+                    # The browser executable the app opened, as an absolute path.
+                    if not re.fullmatch(r'[A-Za-z]:\\[^<>"|?*\n]+\.exe', handler, re.I):
+                        raise Refused('BROWSER_OPEN_FAILED')
+                elif not handler.startswith('/') or not handler.endswith('.app'):
                     raise Refused('BROWSER_OPEN_FAILED')
                 return handler
             username = authenticate(session, realm, receipt['site'], address, context, launch, status)

@@ -3,9 +3,11 @@ using System.Collections.Frozen;
 namespace Router.Core.Connection;
 
 /// <summary>User-facing texts. The same wording as the macOS menu where the meaning is the same.</summary>
-internal static class StatusTexts
+public static class StatusTexts
 {
     public const string Disconnected = "Отключено";
+    public const string SyncTitle = "Синхронизация с Check Point";
+    public const string SyncDone = "Готово: шлюз запомнен. Check Point больше запускать не нужно.\nНажмите «Продолжить»: Router отключит Check Point и откроет вход.";
     public const string Connecting = "Подключение";
     public const string AwaitingLogin = "Ожидание входа";
     public const string OpeningTunnel = "Открытие туннеля";
@@ -29,7 +31,10 @@ internal static class StatusTexts
     public const string SwitchingNote = "Router отключает Check Point и готовит вход.";
     public const string UnknownRequest = "Неизвестный запрос шлюза.";
     public const string MissingProfile = "Не указан профиль входа.";
-    public const string BrowserUnsupported = "Вход через браузер в версии для Windows пока не поддерживается.";
+    public const string BrowserUnsupported = "Шлюз запросил вход в браузере, но выбран вход с кодом и паролем.";
+    public const string BrowserTitle = "Вход в браузере";
+    public const string BrowserNote = "Завершите вход в открывшемся браузере. После этого Router продолжит подключение автоматически.";
+    public const string BrowserAddressRefused = "Шлюз прислал неожиданный адрес для входа в браузере. Подключение остановлено.";
     public const string AttemptEnded = "Попытка входа завершилась.";
 
     public static readonly FrozenDictionary<string, string> StageNotes = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -59,7 +64,37 @@ internal static class StatusTexts
         ["OFFICIAL_PIN_MISSING"] = "Клиент Check Point ещё не подтверждал этот шлюз. Подключитесь им один раз и примите отпечаток.",
         ["OFFICIAL_PIN_MISMATCH"] = "Отпечаток шлюза не совпадает с подтверждённым в Check Point. Вход заблокирован.",
         ["OFFICIAL_SERVICE_NOT_STARTED"] = "Служба Check Point не запущена.",
-        ["INVALID_DOMAINS"] = "Список рабочих сайтов пуст или повреждён. Откройте «Рабочие сайты…» в меню Router и сохраните список.",
+        ["INVALID_DOMAINS"] = "Список доступов пуст или повреждён. Откройте «Доступы…» и сохраните список.",
+        ["BROWSER_PORT_UNAVAILABLE"] = "Порт возврата 7779 занят другим приложением. Освободите его или выберите код и пароль.",
+        ["BROWSER_LOCAL_UNAVAILABLE"] = "Не удалось подготовить браузерный вход: порт занят или клиент Check Point не прошёл проверку. Официальный VPN сохранён. Можно выбрать код и пароль.",
+        ["BROWSER_NOT_ADVERTISED"] = "Шлюз не предлагает браузерный вход. Можно войти с кодом и паролем.",
+        ["BROWSER_REALM_AMBIGUOUS"] = "Шлюз предлагает несколько браузерных профилей. Выбор не определён. Можно использовать код и пароль.",
+        ["BROWSER_CAPABILITY_UNKNOWN"] = "Не удалось проверить возможности браузерного входа. Проверьте сеть или выберите код и пароль.",
+        ["IDP_REALM_NOT_FOUND"] = "Возможности браузерного входа не определены.",
+        ["BROWSER_TIMEOUT"] = "За три минуты Router не получил подтверждение из браузера. Нажмите «Подключить» и завершите вход в новой вкладке.",
+        ["BROWSER_PROOF_REJECTED"] = "Шлюз отклонил ответ браузера для этой попытки.",
+        ["IPSEC_BROWSER_UNSUPPORTED"] = "Для этого шлюза используйте «Код + пароль». Браузерный вход через IPsec пока не поддерживается.",
+        ["SITE_SAN_MISMATCH"] = "Сертификат шлюза не подтверждает имя сайта Check Point или его текущий IP. Для входа через Router уточните у ИТ DNS-имя для TLS или попросите добавить имя сайта в сертификат. Вход остановлен до отправки учётных данных.",
+        ["OFFICIAL_GATEWAY_OBJECT_UNCONFIRMED"] = "Check Point не подтвердил, что сертификат принадлежит активному шлюзу выбранного сайта. Используйте штатный Check Point.",
+        ["GATEWAY_CN_UNSUPPORTED"] = "Не удалось сопоставить имя в сертификате шлюза с записью доверия Check Point. Уточните у ИТ сертификат для этого сайта.",
+        ["DNS_SAN_VERIFIER_UNAVAILABLE"] = "Среда TLS не поддерживает обязательную проверку DNS-имени в сертификате. Переустановите Router.",
+        ["GATEWAY_DNS_TIMEOUT"] = "Истекло время ожидания DNS. Windows не получила IPv4-адрес шлюза Check Point. Проверьте сеть. Если включён другой VPN, переподключите его и повторите вход.",
+        ["GATEWAY_DNS_UNRESOLVED"] = "DNS Windows не смог определить IPv4-адрес шлюза Check Point. Проверьте сеть и имя сайта в Check Point. Если включён другой VPN, проверьте его подключение.",
+        ["SITE_ADDRESS_MISMATCH"] = "Адрес шлюза из Check Point отсутствует в ответе DNS. Проверьте выбранный сайт и его адрес в штатном клиенте.",
+        ["APPROVED_GATEWAY_MISMATCH"] = "Шлюз или его сертификат отличается от заранее проверенной конфигурации. Вход заблокирован; подтвердите изменение у владельца конфигурации.",
+        ["APPROVED_GATEWAY_INVALID"] = "Проверенная конфигурация шлюза повреждена. Вход заблокирован; переустановите Router.",
+        ["OFFICIAL_INFO_TIMEOUT"] = "Служба Check Point не ответила за отведённое время. Проверьте клиент Check Point: «Проверить Check Point…» в меню Router.",
+        ["OFFICIAL_INFO_FAILED"] = "Check Point не вернул состояние рабочего подключения. Проверьте готовность штатного клиента и повторите вход.",
+        ["OFFICIAL_SITE_MISSING"] = "Check Point не сообщил рабочее подключение. Проверьте его настройку в штатном клиенте.",
+        ["OFFICIAL_SITE_FORMAT_UNSUPPORTED"] = "Router не смог однозначно определить сайт и IPv4-шлюз из профиля Check Point. Штатный VPN можно оставить включённым. Сохраните отчёт: «Проверить Check Point…» в меню Router, и передайте файл целиком.",
+        ["OFFICIAL_SITE_AMBIGUOUS"] = "В Check Point несколько сайтов. Для первого входа нужен выбор сайта и его подтверждённая привязка. Подключитесь один раз в Check Point к своему сайту.",
+        ["SELECTED_SITE_MISSING"] = "Выбранный сайт отсутствует в настройках Check Point. Повторите подключение и выберите настроенный адрес из инструкции ИТ.",
+        ["INVALID_SITE_SELECTION"] = "Не удалось прочитать выбор сайта. Повторите подключение и выберите сайт заново.",
+        ["OFFICIAL_CONNECT_ASSIGNED_SITE"] = "Для первой привязки подключитесь в штатном Check Point к сайту из инструкции ИТ, затем повторите вход здесь.",
+        ["OFFICIAL_OTHER_SITE_ACTIVE"] = "В Check Point активен другой сайт. Его подключение сохранено. Для входа в Router используйте ранее привязанный сайт.",
+        ["OFFICIAL_SELECTION_CHANGED"] = "Сайт или его состояние изменились во время подключения. Вход остановлен; проверьте выбранный сайт Check Point.",
+        ["ALTERNATE_CA_NOT_CONFIRMED"] = "Отпечаток CA другого шлюза не подтверждён. Сверьте SHA-256 с ИТ. Привязка не сохранена.",
+        ["OFFICIAL_STATE_UNKNOWN"] = "Check Point не сообщил однозначное состояние рабочего VPN. Вход остановлен до проверки клиента.",
         ["MFA_REPEAT_STOPPED"] = "Вход остановлен. После кода снова пришёл тот же запрос. Не повторяйте ввод. Проверьте способ входа или используйте Passkey.",
         ["OFFICIAL_VPN_NOT_IDLE"] = "Отключите официальный VPN.",
         ["SOCKS_PORT_OCCUPIED"] = "Порт 1090 занят.",
@@ -79,6 +114,22 @@ internal static class StatusTexts
         ["SAVED_SITE_OR_PIN_CHANGED"] = "Изменилась привязка к шлюзу. Вход заблокирован.",
         ["AUTHENTICATION_REJECTED"] = "Шлюз отклонил вход. Перед новой попыткой проверьте способ входа и состояние учётной записи.",
     }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    /// <summary>The note of the Check Point check before the first login, checkpointNotice on macOS.</summary>
+    public static string? CheckPointNotice(string? state, string? code) => state switch
+    {
+        "missing" => "Check Point Endpoint Security не найден. Router берёт из него адрес шлюза. Установите Check Point или обратитесь в ИТ.",
+        "attention" => code switch
+        {
+            "OFFICIAL_SIGNATURE_INVALID" => "Check Point не прошёл проверку подписи. Переустановите Check Point Endpoint Security.",
+            "UNTRUSTED_OFFICIAL_FILE" or "UNTRUSTED_OFFICIAL_DIRECTORY" => "Файлы Check Point не прошли проверку. Переустановите Check Point Endpoint Security.",
+            "SAVED_SITE_OR_PIN_CHANGED" => "Сайт в Check Point не совпадает с запомненным шлюзом. Выберите в Check Point прежний сайт.",
+            "OFFICIAL_CLIENT_AMBIGUOUS" => Failures["OFFICIAL_CLIENT_AMBIGUOUS"],
+            { } known when Failures.TryGetValue(known, out var text) && !known.StartsWith("BROWSER", StringComparison.Ordinal) => text,
+            _ => $"Check Point требует внимания ({code}). Подробности в «Диагностике».",
+        },
+        _ => null,
+    };
 
     public static string Failure(string code, int? serverCode)
     {

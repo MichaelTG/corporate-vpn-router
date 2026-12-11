@@ -43,7 +43,7 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Name: "{userprograms}\Corporate VPN Router"; Filename: "{app}\Router.exe"
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Corporate VPN Router"; ValueData: """{app}\Router.exe"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Corporate VPN Router"; ValueData: """{app}\Router.exe"" --login"; Flags: uninsdeletevalue; Tasks: autostart
 
 [InstallDelete]
 ; A previous version's engine files must not mix with the new ones.

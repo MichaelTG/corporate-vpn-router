@@ -34,17 +34,17 @@ public sealed class JsonLoginBook : ILoginBook
         lock (gate)
         {
             var entries = Load().Where(entry => !entry.Matches(scope)).ToList();
-            entries.Add(new LoginEntry(scope.Site, scope.Pin, scope.Realm, username));
+            entries.Add(new LoginEntry(scope.Site, scope.Pin, scope.Realm, username, scope.Method));
             Save(entries);
         }
     }
 
-    public SavedLogin? Latest()
+    public SavedLogin? Latest(string method = LoginScope.CodeMethod)
     {
         lock (gate)
         {
-            return Load().LastOrDefault() is { } entry
-                ? new SavedLogin(new LoginScope(entry.Site, entry.Pin, entry.Realm), entry.Username)
+            return Load().LastOrDefault(entry => (entry.Method ?? LoginScope.CodeMethod) == method) is { } entry
+                ? new SavedLogin(new LoginScope(entry.Site, entry.Pin, entry.Realm, entry.Method ?? LoginScope.CodeMethod), entry.Username)
                 : null;
         }
     }
@@ -72,12 +72,14 @@ public sealed class JsonLoginBook : ILoginBook
     }
 }
 
-internal sealed record LoginEntry(string Site, string Pin, string Realm, string Username)
+/// <summary>A file entry. Files from 0.1 have no method: those logins were typed for code sign-in.</summary>
+internal sealed record LoginEntry(string Site, string Pin, string Realm, string Username, string? Method = null)
 {
     public bool Matches(LoginScope scope) =>
         string.Equals(Site, scope.Site, StringComparison.Ordinal)
         && string.Equals(Pin, scope.Pin, StringComparison.Ordinal)
-        && string.Equals(Realm, scope.Realm, StringComparison.Ordinal);
+        && string.Equals(Realm, scope.Realm, StringComparison.Ordinal)
+        && string.Equals(Method ?? LoginScope.CodeMethod, scope.Method, StringComparison.Ordinal);
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]

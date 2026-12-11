@@ -1,4 +1,6 @@
 using System.Threading.Channels;
+using Router.Core.Browser;
+using Router.Core.Diagnostics;
 using Router.Core.Engine;
 using Router.Core.Feedback;
 using Router.Core.Logins;
@@ -20,32 +22,82 @@ public sealed class ConnectionController : IDisposable
     private readonly IEngineLauncher launcher;
     private readonly IOfficialClient official;
     private readonly IConnectionSound sound;
+    private readonly IBrowserLauncher browser;
     private readonly SynchronizationContext? events;
     private readonly ConnectionMachine machine;
+    private readonly ILoginBook logins;
+    private readonly SessionChecks checks = new();
     private readonly Lock gate = new();
     private Attempt? attempt;
     private ConnectionSnapshot? published;
+    private int publishedChecks = -1;
 
     /// <param name="events">Where <see cref="Changed"/> is raised, usually the UI thread. Null raises it on the worker thread.</param>
-    public ConnectionController(
-        IEngineLauncher launcher,
-        IOfficialClient official,
-        ILoginBook logins,
-        IPasswordStore passwords,
-        IConnectionSound sound,
-        SynchronizationContext? events = null)
+    public ConnectionController(ConnectionServices services, SynchronizationContext? events = null)
     {
-        ArgumentNullException.ThrowIfNull(launcher);
-        ArgumentNullException.ThrowIfNull(official);
-        ArgumentNullException.ThrowIfNull(sound);
-        this.launcher = launcher;
-        this.official = official;
-        this.sound = sound;
+        ArgumentNullException.ThrowIfNull(services);
+        launcher = services.Launcher ?? throw new ArgumentException("Launcher", nameof(services));
+        official = services.Official ?? throw new ArgumentException("Official", nameof(services));
+        sound = services.Sound ?? throw new ArgumentException("Sound", nameof(services));
+        browser = services.Browser ?? throw new ArgumentException("Browser", nameof(services));
         this.events = events;
-        machine = new ConnectionMachine(logins, passwords);
+        logins = services.Logins ?? throw new ArgumentException("Logins", nameof(services));
+        machine = new ConnectionMachine(services.Logins, services.Passwords);
     }
 
     public event EventHandler<ConnectionSnapshot>? Changed;
+
+    /// <summary>The diagnostics checks changed. Raised where <see cref="Changed"/> is.</summary>
+    public event EventHandler<IReadOnlyList<CheckFinding>>? ChecksChanged;
+
+    public IReadOnlyList<CheckFinding> Checks
+    {
+        get
+        {
+            lock (gate)
+            {
+                return checks.Findings;
+            }
+        }
+    }
+
+    /// <summary>Search suffixes the gateway sent in the current or last session.</summary>
+    public IReadOnlyList<string> GatewaySuffixes
+    {
+        get
+        {
+            lock (gate)
+            {
+                return checks.GatewaySuffixes;
+            }
+        }
+    }
+
+    /// <summary>Tunnel counters of the last session, for the status file.</summary>
+    public IReadOnlyDictionary<string, int> Counters
+    {
+        get
+        {
+            lock (gate)
+            {
+                return checks.Counters;
+            }
+        }
+    }
+
+    /// <summary>The login shown in the window for this way of signing in.</summary>
+    public SavedLogin? Account(bool browserLogin) => logins.Latest(browserLogin ? LoginScope.BrowserMethod : LoginScope.CodeMethod);
+
+    /// <summary>The result of «Проверить HTTPS».</summary>
+    public void MarkHttps(CheckHealth health, string text)
+    {
+        lock (gate)
+        {
+            checks.MarkHttps(health, text);
+        }
+
+        Publish();
+    }
 
     public ConnectionSnapshot Snapshot
     {
@@ -59,7 +111,9 @@ public sealed class ConnectionController : IDisposable
     }
 
     /// <summary>Starts one attempt. The task completes once the engine has exited.</summary>
-    public Task ConnectAsync(EngineStartOptions? options = null)
+    /// <param name="login">A login typed before connecting, see <see cref="ConnectionMachine.Begin"/>.</param>
+    /// <param name="holdOfficialSwitch">Check Point sync, see <see cref="ConnectionMachine.Begin"/>.</param>
+    public Task ConnectAsync(EngineStartOptions? options = null, string? login = null, bool holdOfficialSwitch = false)
     {
         Attempt? current = null;
         lock (gate)
@@ -71,8 +125,10 @@ public sealed class ConnectionController : IDisposable
 
             try
             {
-                current = new Attempt(launcher.Start(options ?? new EngineStartOptions()));
-                machine.Begin();
+                options ??= new EngineStartOptions();
+                current = new Attempt(launcher.Start(options));
+                machine.Begin(options.BrowserLogin, login, holdOfficialSwitch);
+                checks.Begin();
                 attempt = current;
             }
             catch (EngineStartException error)
@@ -175,7 +231,7 @@ public sealed class ConnectionController : IDisposable
             {
                 effects = command switch
                 {
-                    FromEngine message => machine.Apply(message.Message),
+                    FromEngine message => Observe(message.Message),
                     UserAnswer answer => machine.Submit(answer.Input, answer.Remember),
                     // An engine that already reported a failure may still be running: stop it anyway.
                     StopRequested stop => machine.Cancel(stop.Reason) is { Count: > 0 } stopping ? stopping : [StopEngine.Instance],
@@ -229,6 +285,9 @@ public sealed class ConnectionController : IDisposable
                 case StopEngine:
                     current.Process.Terminate();
                     break;
+                case OpenBrowser open:
+                    await ReplyAsync(current, browser.Open(open.Address) ?? Replies.Failed).ConfigureAwait(false);
+                    break;
                 case PlayConnectedSound:
                     sound.PlayConnected();
                     break;
@@ -268,33 +327,62 @@ public sealed class ConnectionController : IDisposable
         }
     }
 
+    /// <summary>Under the gate: the checks see every message the machine sees.</summary>
+    private IReadOnlyList<ConnectionEffect> Observe(EngineMessage message)
+    {
+        var wasConnected = machine.Snapshot.Phase == ConnectionPhase.Connected;
+        checks.Observe(message);
+        var effects = machine.Apply(message);
+        if (wasConnected && machine.Snapshot.Phase == ConnectionPhase.Failed && machine.Snapshot.FailureCode == "TRANSPORT_LOST")
+        {
+            checks.TunnelLost();
+        }
+
+        return effects;
+    }
+
     private void Publish()
     {
-        ConnectionSnapshot snapshot;
+        ConnectionSnapshot? snapshot;
+        IReadOnlyList<CheckFinding>? findings = null;
         lock (gate)
         {
             snapshot = machine.Snapshot;
             if (snapshot.Equals(published))
             {
-                return;
+                snapshot = null;
+            }
+            else
+            {
+                published = snapshot;
             }
 
-            published = snapshot;
+            if (checks.Version != publishedChecks)
+            {
+                publishedChecks = checks.Version;
+                findings = checks.Findings;
+            }
         }
 
-        var handler = Changed;
-        if (handler is null)
+        Raise(Changed, snapshot);
+        Raise(ChecksChanged, findings);
+    }
+
+    private void Raise<T>(EventHandler<T>? handler, T? value)
+        where T : class
+    {
+        if (handler is null || value is null)
         {
             return;
         }
 
         if (events is null)
         {
-            handler(this, snapshot);
+            handler(this, value);
         }
         else
         {
-            events.Post(_ => handler(this, snapshot), null);
+            events.Post(_ => handler(this, value), null);
         }
     }
 

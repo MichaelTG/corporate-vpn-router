@@ -14,12 +14,15 @@ public sealed class ConnectionMachine
     private readonly ILoginBook logins;
     private readonly IPasswordStore passwords;
     private bool running;
+    private bool browser;
     private string transport = string.Empty;
     private string? passwordUser;
     private PasswordAttempt? attempt;
     private EngineRequest? pending;
     private LoginScope? scope;
     private string? pendingLogin;
+    private string? loginDraft;
+    private bool holdSwitch;
 
     public ConnectionMachine(ILoginBook logins, IPasswordStore passwords)
     {
@@ -35,7 +38,10 @@ public sealed class ConnectionMachine
     private bool Live => Snapshot.Phase is ConnectionPhase.Connecting or ConnectionPhase.AwaitingInput or ConnectionPhase.Connected;
 
     /// <summary>The engine has been started for a new attempt.</summary>
-    public void Begin()
+    /// <param name="browserLogin">The attempt signs in through the browser (SAML) instead of a code and password.</param>
+    /// <param name="login">A login typed in the window before connecting: answers the login question in place of the saved one.</param>
+    /// <param name="holdOfficialSwitch">Check Point sync: once the gateway is bound, wait for «Продолжить» before switching Check Point off.</param>
+    public void Begin(bool browserLogin = false, string? login = null, bool holdOfficialSwitch = false)
     {
         if (running)
         {
@@ -43,9 +49,12 @@ public sealed class ConnectionMachine
         }
 
         running = true;
+        browser = browserLogin;
         pending = null;
         scope = null;
         pendingLogin = null;
+        loginDraft = string.IsNullOrWhiteSpace(login) || browserLogin ? null : login.Trim();
+        holdSwitch = holdOfficialSwitch;
         transport = string.Empty;
         EndPasswordAttempt();
         Set(ConnectionPhase.Connecting, StatusTexts.Connecting, StatusTexts.StartNote);
@@ -70,6 +79,7 @@ public sealed class ConnectionMachine
         {
             EngineRequest request => OnRequest(request),
             StageMessage stage => OnStage(stage),
+            IdentityMessage identity => OnIdentity(identity),
             _ => [],
         };
     }
@@ -100,6 +110,11 @@ public sealed class ConnectionMachine
             case RequestKind.Trust:
                 value = Replies.Accept;
                 break;
+            case RequestKind.SwitchOfficial:
+                value = Replies.Accept;
+                Set(ConnectionPhase.Connecting, StatusTexts.SwitchingTitle, StatusTexts.SwitchingNote);
+                pending = null;
+                return [new SendReply(value)];
             default:
                 value = input;
                 if (remember && pending.Kind == RequestKind.Secret)
@@ -159,11 +174,18 @@ public sealed class ConnectionMachine
                 return [new CheckOfficialClient(request.Flag("check_port") ?? true)];
             case RequestKind.CloseOfficialGui:
                 return [new CloseOfficialClient(request.Flag("check_port") ?? true)];
+            case RequestKind.SwitchOfficial when holdSwitch:
+                // The gateway is bound by now: say so on the sync screen, then hand over.
+                holdSwitch = false;
+                pending = request;
+                Set(ConnectionPhase.AwaitingInput, StatusTexts.SyncTitle, StatusTexts.SyncDone,
+                    new PromptRequest(request.Kind, StatusTexts.SyncDone, null, null, InputMode.None, "Продолжить"));
+                return [];
             case RequestKind.SwitchOfficial:
                 Set(ConnectionPhase.Connecting, StatusTexts.SwitchingTitle, StatusTexts.SwitchingNote);
                 return [new SendReply(Replies.Accept)];
             case RequestKind.Browser:
-                return Cancel(StatusTexts.BrowserUnsupported);
+                return OnBrowser(request);
             case RequestKind.Unknown:
                 return Cancel(StatusTexts.UnknownRequest);
             case RequestKind.Username:
@@ -184,6 +206,15 @@ public sealed class ConnectionMachine
 
         scope = new LoginScope(site, pin, realm);
         transport = request.Text("transport") ?? string.Empty;
+        if (loginDraft is { } typed)
+        {
+            // Kept until the gateway accepts it; the login it replaces loses its saved password then.
+            loginDraft = null;
+            pendingLogin = typed;
+            BeginPasswordAttempt(typed);
+            return [new SendReply(typed)];
+        }
+
         if (logins.Find(scope) is { } saved)
         {
             pendingLogin = saved;
@@ -192,6 +223,42 @@ public sealed class ConnectionMachine
         }
 
         return Ask(request);
+    }
+
+    private IReadOnlyList<ConnectionEffect> OnBrowser(EngineRequest request)
+    {
+        if (!browser)
+        {
+            return Cancel(StatusTexts.BrowserUnsupported);
+        }
+
+        if (!Uri.TryCreate(request.Text("url"), UriKind.Absolute, out var address) || address.Scheme != Uri.UriSchemeHttps)
+        {
+            return Cancel(StatusTexts.BrowserAddressRefused);
+        }
+
+        Set(ConnectionPhase.Connecting, StatusTexts.BrowserTitle, StatusTexts.BrowserNote);
+        return [new OpenBrowser(address)];
+    }
+
+    /// <summary>After a browser sign-in the engine reports the account the gateway accepted.</summary>
+    private IReadOnlyList<ConnectionEffect> OnIdentity(IdentityMessage message)
+    {
+        if (!browser || message.Text("site") is not { } site || message.Text("pin") is not { } pin || message.Text("realm") is not { } realm)
+        {
+            return [];
+        }
+
+        try
+        {
+            logins.Remember(new LoginScope(site, pin, realm, LoginScope.BrowserMethod), message.Identity);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Set(Snapshot.Phase, Snapshot.Title, StatusTexts.LoginNotSaved, Snapshot.Prompt);
+        }
+
+        return [];
     }
 
     private IReadOnlyList<ConnectionEffect> OnSecret(EngineRequest request)
@@ -244,7 +311,7 @@ public sealed class ConnectionMachine
             return Snapshot.Note;
         }
 
-        if (logins.Latest() is not { } latest)
+        if (logins.Latest(LoginScope.CodeMethod) is not { } latest)
         {
             return StatusTexts.NoSavedAccount;
         }

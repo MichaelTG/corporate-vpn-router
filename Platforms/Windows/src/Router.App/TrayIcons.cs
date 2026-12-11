@@ -16,10 +16,33 @@ internal sealed class TrayIcons : IDisposable
         var size = SystemInformation.SmallIconSize;
         using var stream = typeof(TrayIcons).Assembly.GetManifestResourceStream("Router.App.Router.ico")!;
         idle = new Icon(stream, size);
-        connecting = WithDot(idle, Color.FromArgb(245, 166, 35));
-        connected = WithDot(idle, Color.FromArgb(46, 204, 64));
-        failed = WithDot(idle, Color.FromArgb(231, 76, 60));
+        connecting = WithDot(idle, Amber);
+        connected = WithDot(idle, Green);
+        failed = WithDot(idle, Red);
     }
+
+    private static Color Amber => Color.FromArgb(245, 166, 35);
+
+    private static Color Green => Color.FromArgb(46, 204, 64);
+
+    private static Color Red => Color.FromArgb(231, 76, 60);
+
+    /// <summary>The dot colour of a state, gray when idle.</summary>
+    public static Color ColorOf(ConnectionPhase phase) => phase switch
+    {
+        ConnectionPhase.Connected => Green,
+        ConnectionPhase.Connecting or ConnectionPhase.AwaitingInput or ConnectionPhase.Stopping => Amber,
+        ConnectionPhase.Failed => Red,
+        _ => Color.FromArgb(150, 150, 150),
+    };
+
+    public static Color ColorOf(Router.Core.Diagnostics.CheckHealth health) => health switch
+    {
+        Router.Core.Diagnostics.CheckHealth.Ready => Green,
+        Router.Core.Diagnostics.CheckHealth.Waiting => Amber,
+        Router.Core.Diagnostics.CheckHealth.Error => Red,
+        _ => Color.FromArgb(150, 150, 150),
+    };
 
     public static Icon Application()
     {

@@ -141,17 +141,23 @@ def run_trac(*arguments, timeout):
     if WINDOWS:
         import checkpoint_windows
         return checkpoint_windows.run_trac(*arguments, timeout=timeout)
+    trac=verified_trac()
+    return subprocess.run([str(trac),*arguments],capture_output=True,timeout=timeout)
+
+def verified_trac():
     trac=CP/'trac'
     owned(trac)
     vendor='anchor apple generic and certificate leaf[subject.OU] = "TZ3UEPFYKD" and identifier "trac"'
     verification=subprocess.run(['/usr/bin/codesign','--verify','--strict','-R='+vendor,str(trac)],
         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=12)
     if verification.returncode: raise Refused('OFFICIAL_SIGNATURE_INVALID')
-    return subprocess.run([str(trac),*arguments],capture_output=True,timeout=timeout)
+    return trac
 
 def official_output():
+    # On macOS the signature check stays outside the info timeout, as before.
+    trac=None if WINDOWS else verified_trac()
     try:
-        p=run_trac('info',timeout=10)
+        p=run_trac('info',timeout=10) if WINDOWS else subprocess.run([str(trac),'info'],capture_output=True,timeout=10)
     except subprocess.TimeoutExpired:
         raise Refused('OFFICIAL_INFO_TIMEOUT') from None
     output=p.stdout.decode(errors='replace')

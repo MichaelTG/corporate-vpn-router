@@ -51,7 +51,9 @@ def main():
             if snapshot == previous_bytes and child is not None:
                 return True
             cfg = json.loads(content)
-            if cfg.get('version') == 2 or approved_status is not None:
+            # Windows has no privileged route helper: there is no system route to approve,
+            # and the ocproxy gate below is the whole enforcement of the TCP rules.
+            if system.name != 'windows' and (cfg.get('version') == 2 or approved_status is not None):
                 if approved_status is None:
                     result = subprocess.run([ROOT.parent/'RouteHelper/RouteClient'],
                         input=b'{"op":"status"}\n', capture_output=True, timeout=5, check=True)

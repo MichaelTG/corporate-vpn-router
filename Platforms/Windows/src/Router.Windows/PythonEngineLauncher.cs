@@ -99,6 +99,7 @@ public sealed class PythonEngineLauncher : IEngineLauncher
     private sealed class PythonEngineProcess : IEngineProcess
     {
         private readonly Process process;
+        private int stopping;
 
         public PythonEngineProcess(Process process)
         {
@@ -113,10 +114,33 @@ public sealed class PythonEngineLauncher : IEngineLauncher
         public Task<int> Exited { get; }
 
         /// <summary>
-        /// Ends the engine and its process tree. Its workers also sit in Job Objects
-        /// that close with it, see <c>WindowsSystem.spawn_worker</c>.
+        /// Asks the engine to stop as SIGTERM does on macOS: it then closes the session
+        /// at the gateway. Ends the process tree if it is still running a few seconds
+        /// later. Its workers also sit in Job Objects that close with it.
         /// </summary>
         public void Terminate()
+        {
+            if (Interlocked.Exchange(ref stopping, 1) == 1)
+            {
+                return;
+            }
+
+            ConsoleBreak.Interrupt(process);
+            _ = Task.Run(async () =>
+            {
+                using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                try
+                {
+                    await process.WaitForExitAsync(grace.Token).ConfigureAwait(false);
+                }
+                catch (Exception error) when (error is OperationCanceledException or InvalidOperationException)
+                {
+                    Kill();
+                }
+            });
+        }
+
+        private void Kill()
         {
             try
             {
@@ -133,7 +157,7 @@ public sealed class PythonEngineLauncher : IEngineLauncher
 
         public void Dispose()
         {
-            Terminate();
+            Kill();
             process.Dispose();
         }
 

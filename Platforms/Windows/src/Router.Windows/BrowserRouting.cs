@@ -11,28 +11,35 @@ namespace Router.Windows;
 /// <summary>
 /// Sends work sites from browsers to the tunnel while it is connected. Windows reads a
 /// proxy auto-config script from a loopback address set in the user's Internet Settings
-/// (Edge, Chrome and Firefox with system settings use it). The previous value is kept
-/// on disk and put back on disconnect, on exit and at the next start after a crash.
+/// (Edge, Chrome and Firefox with system settings use it). The script sends work names
+/// to Backend/http_router.py on 127.0.0.1:1091, which this class runs meanwhile, as the
+/// router agent does on macOS. The previous value is kept on disk and put back on
+/// disconnect, on exit and at the next start after a crash.
 /// </summary>
 public sealed partial class BrowserRouting : IDisposable
 {
     private const string SettingsKey = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
     private const string AutoConfig = "AutoConfigURL";
-    private const int SocksPort = 1090;
     private const int SettingsChanged = 39;
     private const int Refresh = 37;
 
     private readonly string sitesPath;
     private readonly string restorePath;
+    private readonly EngineScripts? scripts;
+    private readonly DiagnosticLog? log;
+    private System.Diagnostics.Process? router;
     private readonly Lock gate = new();
     private TcpListener? listener;
     private CancellationTokenSource? serving;
     private byte[] script = [];
 
-    public BrowserRouting(string sitesPath, string restorePath)
+    /// <param name="scripts">Runs the HTTP router. Null only to restore the setting.</param>
+    public BrowserRouting(string sitesPath, string restorePath, EngineScripts? scripts = null, DiagnosticLog? log = null)
     {
         this.sitesPath = sitesPath;
         this.restorePath = restorePath;
+        this.scripts = scripts;
+        this.log = log;
         RestoreAfterCrash();
     }
 
@@ -70,22 +77,23 @@ public sealed partial class BrowserRouting : IDisposable
                 return;
             }
 
-            WorkSites sites;
+            WorkProfile sites;
             try
             {
-                sites = WorkSites.Load(sitesPath);
+                sites = WorkProfile.Load(sitesPath);
             }
             catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException)
             {
                 return;
             }
 
-            if (sites.Sites.Count == 0)
+            if (sites.Sites.Count == 0 || scripts is null)
             {
                 return;
             }
 
-            script = Encoding.UTF8.GetBytes(PacScript.For(sites, SocksPort));
+            StartRouter();
+            script = Encoding.UTF8.GetBytes(PacScript.For(sites));
             listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             serving = new CancellationTokenSource();
@@ -118,10 +126,10 @@ public sealed partial class BrowserRouting : IDisposable
 
             try
             {
-                var sites = WorkSites.Load(sitesPath);
+                var sites = WorkProfile.Load(sitesPath);
                 if (sites.Sites.Count > 0)
                 {
-                    script = Encoding.UTF8.GetBytes(PacScript.For(sites, SocksPort));
+                    script = Encoding.UTF8.GetBytes(PacScript.For(sites));
                 }
             }
             catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException)
@@ -147,7 +155,44 @@ public sealed partial class BrowserRouting : IDisposable
             listener?.Stop();
             listener = null;
             RestoreSettings();
+            StopRouter();
         }
+    }
+
+    /// <summary>The router re-reads work-sites.json by itself every 100 ms.</summary>
+    private void StartRouter()
+    {
+        if (router is { HasExited: false })
+        {
+            return;
+        }
+
+        router?.Dispose();
+        router = scripts!.Start("http_router.py", []);
+        log?.Write("routing", router is null ? "http router did not start" : "http router started");
+    }
+
+    private void StopRouter()
+    {
+        if (router is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!router.HasExited)
+            {
+                router.Kill(entireProcessTree: true);
+            }
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // Already gone.
+        }
+
+        router.Dispose();
+        router = null;
     }
 
     public void Dispose() => Stop();

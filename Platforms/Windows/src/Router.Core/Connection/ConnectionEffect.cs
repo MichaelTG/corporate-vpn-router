@@ -13,6 +13,9 @@ public sealed record CheckOfficialClient(bool CheckPort) : ConnectionEffect;
 
 public sealed record CloseOfficialClient(bool CheckPort) : ConnectionEffect;
 
+/// <summary>Opens the gateway's sign-in page in the default browser and answers with the browser's path.</summary>
+public sealed record OpenBrowser(Uri Address) : ConnectionEffect;
+
 public sealed record StopEngine : ConnectionEffect
 {
     public static StopEngine Instance { get; } = new();

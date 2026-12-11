@@ -6,6 +6,7 @@ client instead of weakening the gateway check, and Router.exe must stay up.
 """
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,8 @@ def main():
     app = Path(sys.argv[1])
     python = app / 'Runtime/python.exe'
     session = app / 'Engine/session.py'
-    for path in (app / 'Router.exe', python, session, app / 'Engine/ocproxy.exe', app / 'Engine/cpyvpn/client.py'):
+    for path in (app / 'Router.exe', python, session, app / 'Engine/ocproxy.exe', app / 'Engine/cpyvpn/client.py',
+                 app / 'Engine/rules_windows.py', app / 'Engine/http_router.py', app / 'Engine/Selective/analyze.py'):
         assert path.is_file(), path
 
     # The same minimal environment PythonEngineLauncher gives the engine.
@@ -55,6 +57,55 @@ def main():
     assert found['official'] == {'trac': 'OFFICIAL_CLIENT_MISSING'}, found['official']
     assert found['installs'] == [] and 'accepted_cn' in found, found
     print('Check Point report on a clean machine:', found['official'])
+
+    def script(name, *args, stdin=None):
+        result = subprocess.run([str(python), '-I', '-B', str(app / 'Engine' / name), *args], input=stdin,
+                                capture_output=True, text=True, encoding='utf-8', env=dict(env, PYTHONIOENCODING='utf-8'), timeout=120)
+        return result.returncode, result.stdout.strip(), result.stderr
+
+    code, out, err = script('checkpoint_sync.py')
+    assert code == 0 and json.loads(out) == {'state': 'missing'}, (out, err)
+    print('Check Point sync on a clean machine:', out)
+
+    code, out, err = script('rules_windows.py', 'preview',
+                            stdin=json.dumps({'text': 'https://jira.corp.example/x\nssh://git@git.corp.example\n', 'suffixes': []}))
+    rows = json.loads(out)['rows']
+    assert code == 0 and [(r['host'], r['port']) for r in rows] == [('jira.corp.example', 443), ('git.corp.example', 22)], (out, err)
+    print('«Доступы» parser:', [(r['host'], r['port']) for r in rows])
+
+    profile = {'version': 2, 'sites': [{'domain': 'corp.example', 'scope': 'tree', 'tcp': '*'},
+               {'domain': 'git.corp.example', 'scope': 'exact', 'tcp': [22, 443], 'alias': 'git'}],
+               'beforeLogin': [], 'ports': [443]}
+    draft = data / 'draft.json'
+    draft.write_text(json.dumps(profile))
+    code, out, err = script('rules_windows.py', 'save', str(draft))
+    assert code == 0, (out, err)
+    assert json.loads((folder / 'work-sites.json').read_text())['sites'][1]['alias'] == 'git'
+    print('«Доступы» save:', out)
+
+    # The browser router: serves on 1091, answers the save barrier, refuses work names without a tunnel.
+    router = subprocess.Popen([str(python), '-I', '-B', str(app / 'Engine/http_router.py')], env=env,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        for _ in range(100):
+            try:
+                with socket.create_connection(('127.0.0.1', 1091), timeout=1) as probe_socket:
+                    probe_socket.sendall(b'CONNECT git:22 HTTP/1.1\r\nHost: git:22\r\n\r\n')
+                    answer = probe_socket.recv(64)
+                break
+            except OSError:
+                assert router.poll() is None, router.stderr.read()
+                time.sleep(.2)
+        else:
+            raise AssertionError('http_router did not listen')
+        assert answer.startswith(b'HTTP/1.1 502'), answer
+        print('HTTP router refuses a short name without a tunnel:', answer.split(b'\r\n')[0])
+        code, out, err = script('rules_windows.py', 'save', str(draft))
+        assert code == 0, (out, err)
+        print('save waits for the HTTP router:', out)
+    finally:
+        router.kill()
+        router.wait()
 
     process = subprocess.Popen([str(app / 'Router.exe')])
     try:

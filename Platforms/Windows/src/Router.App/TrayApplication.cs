@@ -1,76 +1,128 @@
+using Microsoft.Win32;
 using Router.Core.Connection;
+using Router.Core.Settings;
 using Router.Windows;
 
 namespace Router.App;
 
-/// <summary>The Windows services the tray uses besides the connection.</summary>
-internal sealed record TrayServices(BrowserRouting Routing, string SitesPath, DiagnosticLog Log, CheckPointReport Report);
+/// <summary>The Windows services the tray and the windows use besides the connection.</summary>
+internal sealed record TrayServices(
+    BrowserRouting Routing,
+    string SitesPath,
+    DiagnosticLog Log,
+    CheckPointReport Report,
+    EngineScripts Scripts,
+    AppSettings Settings);
 
-/// <summary>The tray icon and its menu. Shows the snapshot and forwards actions, nothing else.</summary>
+/// <summary>
+/// The tray icon and its menu, the counterpart of the macOS menu bar item: state,
+/// connect or disconnect, the windows, the connected sound, maintenance and quit.
+/// </summary>
 internal sealed class TrayApplication : ApplicationContext
 {
     private const int TooltipLimit = 127;
+    private const string Releases = "https://github.com/GeoKhv/corporate-vpn-router/releases";
 
-    private readonly LoginWindow window = new();
     private readonly NotifyIcon icon;
-    private readonly ToolStripMenuItem connect;
-    private readonly ToolStripMenuItem disconnect;
+    private readonly ToolStripMenuItem status = new() { Enabled = false };
+    private readonly ToolStripMenuItem main = new();
+    private readonly ToolStripMenuItem cancel;
+    private readonly ToolStripMenuItem sound;
+    private readonly ToolStripMenuItem autostart;
     private readonly ConnectionController controller;
-    private readonly ToolStripMenuItem checkPoint;
     private readonly BrowserRouting routing;
     private readonly TrayServices services;
     private readonly TrayIcons icons = new();
-    private WorkSitesWindow? sitesWindow;
+    private readonly MainWindow window;
+    private DiagnosticsWindow? diagnostics;
+    private AccessWindow? access;
     private string? tooltip;
     private Icon? shownIcon;
+    private Bitmap? statusImage;
     private (ConnectionPhase, string, string?)? logged;
+    private bool quitting;
 
-    public TrayApplication(Func<SynchronizationContext, ConnectionController> compose, TrayServices services)
+    public TrayApplication(Func<SynchronizationContext, ConnectionController> compose, TrayServices services, bool showWindow)
     {
         ArgumentNullException.ThrowIfNull(compose);
         ArgumentNullException.ThrowIfNull(services);
         this.services = services;
         routing = services.Routing;
-        checkPoint = new ToolStripMenuItem("Проверить Check Point…", null, async (_, _) => await CheckPointAsync().ConfigureAwait(true));
-        connect = new ToolStripMenuItem("Подключить", null, (_, _) => Connect());
-        disconnect = new ToolStripMenuItem("Отключить", null, (_, _) => controller!.Disconnect());
+        controller = compose(SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext());
+        window = new MainWindow(controller, services.Settings, new CheckPointSync(services.Scripts), services.SitesPath);
+        window.AccessRequested += (_, _) => ShowAccess();
+        window.DiagnosticsRequested += (_, _) => ShowDiagnostics();
+
+        main.Click += (_, _) => MainAction();
+        cancel = new ToolStripMenuItem("Отменить подключение", null, (_, _) => controller.Disconnect("Вход отменён."));
+        sound = new ToolStripMenuItem("Звук при подключении", null, (_, _) => ToggleSound()) { Checked = services.Settings.ConnectedSound };
+        autostart = new ToolStripMenuItem("Запускать при входе в Windows", null, (_, _) => ToggleAutostart());
+        var diagnose = new ToolStripMenuItem("Диагностика");
+        diagnose.DropDownItems.AddRange(
+        [
+            new ToolStripMenuItem("Окно диагностики…", null, (_, _) => ShowDiagnostics()),
+            new ToolStripMenuItem("Открыть журнал", null, (_, _) => OpenLog()),
+        ]);
+        var maintenance = new ToolStripMenuItem("Обслуживание");
+        maintenance.DropDownItems.AddRange(
+        [
+            new ToolStripMenuItem("Обновления…", null, (_, _) => Browser.Open(Releases)),
+            autostart,
+            new ToolStripMenuItem("Удалить Router…", null, (_, _) => Uninstall()) { Enabled = Uninstaller.Available },
+        ]);
+        maintenance.DropDownOpening += (_, _) => autostart.Checked = Autostart.Enabled;
+
         var menu = new ContextMenuStrip();
         menu.Items.AddRange(
         [
+            status,
+            main,
+            cancel,
+            new ToolStripSeparator(),
             new ToolStripMenuItem("Открыть Router", null, (_, _) => window.ShowAndActivate()),
+            sound,
+            new ToolStripMenuItem("Доступы…", null, (_, _) => ShowAccess()),
+            diagnose,
+            maintenance,
             new ToolStripSeparator(),
-            connect,
-            disconnect,
-            new ToolStripSeparator(),
-            new ToolStripMenuItem("Рабочие сайты…", null, (_, _) => ShowSites()),
-            new ToolStripMenuItem("Забыть сохранённый пароль", null, (_, _) => ForgetPassword()),
-            checkPoint,
-            new ToolStripMenuItem("Открыть журнал", null, (_, _) => OpenLog()),
-            new ToolStripSeparator(),
-            new ToolStripMenuItem("Выход", null, (_, _) => Quit()),
+            new ToolStripMenuItem("Завершить", null, (_, _) => Quit()),
         ]);
         icon = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
-        icon.DoubleClick += (_, _) => window.ShowAndActivate();
+        icon.MouseClick += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                window.ShowAndActivate();
+            }
+        };
 
-        controller = compose(SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext());
         controller.Changed += (_, snapshot) => Render(snapshot);
         controller.Changed += (_, snapshot) => FollowRouting(snapshot);
         controller.Changed += (_, snapshot) => Log(snapshot);
-        window.ConnectRequested += (_, _) => Connect();
-        window.DisconnectRequested += (_, _) => controller.Disconnect();
-        window.SubmitRequested += (_, answer) => controller.Submit(answer.Text, answer.Remember);
+        controller.Changed += (_, _) => WriteStatus();
+        controller.ChecksChanged += (_, _) => WriteStatus();
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
         Render(controller.Snapshot);
-        window.ShowAndActivate();
+        if (showWindow)
+        {
+            window.ShowAndActivate();
+        }
     }
+
+    /// <summary>Router was opened again: show its window.</summary>
+    public void ShowWindow() => window.ShowAndActivate();
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             controller.Dispose();
             routing.Stop();
-            sitesWindow?.Dispose();
+            access?.Dispose();
+            diagnostics?.Dispose();
             icons.Dispose();
+            statusImage?.Dispose();
             icon.Visible = false;
             icon.ContextMenuStrip?.Dispose();
             icon.Dispose();
@@ -80,17 +132,74 @@ internal sealed class TrayApplication : ApplicationContext
         base.Dispose(disposing);
     }
 
-    private void Connect() => _ = controller.ConnectAsync();
+    private bool Running => controller.Snapshot.Phase is ConnectionPhase.Connecting or ConnectionPhase.AwaitingInput or ConnectionPhase.Connected or ConnectionPhase.Stopping;
 
-    private void ShowSites()
+    private void MainAction()
     {
-        if (sitesWindow is null || sitesWindow.IsDisposed)
+        var phase = controller.Snapshot.Phase;
+        if (phase == ConnectionPhase.Connected)
         {
-            sitesWindow = new WorkSitesWindow(services.SitesPath);
-            sitesWindow.Saved += (_, _) => FollowRouting(controller.Snapshot, reload: true);
+            controller.Disconnect("Сеанс завершён.");
+        }
+        else if (phase is ConnectionPhase.Connecting or ConnectionPhase.AwaitingInput)
+        {
+            window.ShowAndActivate();
+        }
+        else if (phase != ConnectionPhase.Stopping)
+        {
+            window.ShowAndActivate();
+            window.Connect();
+        }
+    }
+
+    private void ShowAccess()
+    {
+        if (access is null || access.IsDisposed)
+        {
+            access = new AccessWindow(services, controller);
+            access.Saved += (_, _) => FollowRouting(controller.Snapshot, reload: true);
         }
 
-        sitesWindow.ShowAndActivate();
+        access.ShowAndActivate();
+    }
+
+    private void ShowDiagnostics()
+    {
+        if (diagnostics is null || diagnostics.IsDisposed)
+        {
+            diagnostics = new DiagnosticsWindow(controller, services);
+        }
+
+        diagnostics.ShowAndActivate();
+    }
+
+    private void ToggleSound()
+    {
+        services.Settings.ConnectedSound = !services.Settings.ConnectedSound;
+        sound.Checked = services.Settings.ConnectedSound;
+    }
+
+    private void ToggleAutostart()
+    {
+        try
+        {
+            Autostart.Set(!Autostart.Enabled);
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            icon.ShowBalloonTip(5000, "Corporate VPN Router", "Не удалось изменить автозапуск: " + error.Message, ToolTipIcon.Warning);
+        }
+
+        autostart.Checked = Autostart.Enabled;
+    }
+
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        // The gateway session does not survive sleep: stop it cleanly, as the macOS app does.
+        if (e.Mode == PowerModes.Suspend && Running)
+        {
+            controller.Disconnect("Для подключения после сна войдите снова.");
+        }
     }
 
     private void FollowRouting(ConnectionSnapshot snapshot, bool reload = false)
@@ -110,29 +219,6 @@ internal sealed class TrayApplication : ApplicationContext
         }
     }
 
-    private async Task CheckPointAsync()
-    {
-        checkPoint.Enabled = false;
-        icon.ShowBalloonTip(5000, "Corporate VPN Router", "Проверяем клиент Check Point. Это займёт до минуты.", ToolTipIcon.Info);
-        try
-        {
-            var report = await services.Report.CreateAsync(CancellationToken.None).ConfigureAwait(true);
-            if (report is null)
-            {
-                icon.ShowBalloonTip(5000, "Corporate VPN Router", "Проверку выполнить не удалось. Подробности в журнале.", ToolTipIcon.Warning);
-                services.Log.Write("checkpoint", "report failed");
-                return;
-            }
-
-            services.Log.Write("checkpoint", "report saved");
-            ShowInExplorer(report);
-        }
-        finally
-        {
-            checkPoint.Enabled = true;
-        }
-    }
-
     private void OpenLog()
     {
         if (!File.Exists(services.Log.Path))
@@ -140,11 +226,11 @@ internal sealed class TrayApplication : ApplicationContext
             services.Log.Write("router", "log opened");
         }
 
-        ShowInExplorer(services.Log.Path);
+        Explorer.Select(services.Log.Path);
     }
 
-    private static void ShowInExplorer(string path) =>
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe") { ArgumentList = { "/select," + path }, UseShellExecute = false })?.Dispose();
+    private void WriteStatus() =>
+        DiagnosticsWindow.WriteStatus(WindowsPaths.Status, controller.Snapshot, controller.Checks, controller.Counters);
 
     /// <summary>States and failure codes only: a snapshot never holds what the user typed.</summary>
     private void Log(ConnectionSnapshot snapshot)
@@ -159,11 +245,63 @@ internal sealed class TrayApplication : ApplicationContext
         services.Log.Write("state", $"{snapshot.Phase} {snapshot.FailureCode}".TrimEnd() + " · " + snapshot.Note);
     }
 
-    private void ForgetPassword() =>
-        icon.ShowBalloonTip(5000, "Corporate VPN Router", controller.ForgetPassword(), ToolTipIcon.Info);
+    private bool Confirm(string heading, string text, string yes)
+    {
+        var accept = new TaskDialogButton(yes);
+        var page = new TaskDialogPage
+        {
+            Caption = "Corporate VPN Router",
+            Heading = heading,
+            Text = text,
+            Icon = TaskDialogIcon.Warning,
+            Buttons = { accept, TaskDialogButton.Cancel },
+        };
+        var answer = window.Visible ? TaskDialog.ShowDialog(window, page) : TaskDialog.ShowDialog(page);
+        return answer == accept;
+    }
+
+    private void Uninstall()
+    {
+        if (Running)
+        {
+            icon.ShowBalloonTip(5000, "Corporate VPN Router", "Сначала отключите туннель.", ToolTipIcon.Info);
+            return;
+        }
+
+        if (!Confirm("Удалить Router?", "Настройки прокси Windows будут восстановлены, автозапуск снят. Ваши доступы и сохранённые логины останутся в профиле пользователя.", "Удалить"))
+        {
+            return;
+        }
+
+        routing.Stop();
+        if (Uninstaller.Start())
+        {
+            Exit();
+        }
+        else
+        {
+            icon.ShowBalloonTip(5000, "Corporate VPN Router", "Программа удаления не найдена. Удалите Router в «Параметры → Приложения».", ToolTipIcon.Warning);
+        }
+    }
 
     private void Quit()
     {
+        if (Running && !Confirm("Отключить рабочий туннель и выйти?", "Рабочие доступы станут недоступны до следующего входа.", "Отключить и выйти"))
+        {
+            return;
+        }
+
+        Exit();
+    }
+
+    private void Exit()
+    {
+        if (quitting)
+        {
+            return;
+        }
+
+        quitting = true;
         controller.Dispose();
         routing.Stop();
         icon.Visible = false;
@@ -172,14 +310,26 @@ internal sealed class TrayApplication : ApplicationContext
 
     private void Render(ConnectionSnapshot snapshot)
     {
-        connect.Enabled = snapshot.CanConnect;
-        disconnect.Enabled = snapshot.CanDisconnect;
-
+        status.Text = snapshot.Title;
         var state = icons.For(snapshot.Phase);
         if (!ReferenceEquals(state, shownIcon))
         {
             icon.Icon = shownIcon = state;
+            var previous = statusImage;
+            statusImage = state.ToBitmap();
+            status.Image = statusImage;
+            previous?.Dispose();
         }
+
+        main.Text = snapshot.Phase switch
+        {
+            ConnectionPhase.Connected => "Отключить",
+            ConnectionPhase.Connecting or ConnectionPhase.AwaitingInput => "Показать окно входа",
+            ConnectionPhase.Stopping => "Отключение…",
+            _ => "Подключить…",
+        };
+        main.Enabled = snapshot.Phase != ConnectionPhase.Stopping;
+        cancel.Visible = snapshot.Phase is ConnectionPhase.Connecting or ConnectionPhase.AwaitingInput;
 
         // Windows re-shows a tooltip whenever its text is assigned, so assign it only on change.
         var text = $"Corporate VPN Router · {snapshot.Title}";

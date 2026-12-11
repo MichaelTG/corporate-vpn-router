@@ -39,7 +39,7 @@ public class ConnectionMachineTests
 
         Assert.Equal(ConnectionPhase.Connecting, machine.Snapshot.Phase);
         Assert.False(machine.Snapshot.CanConnect);
-        Assert.Throws<InvalidOperationException>(machine.Begin);
+        Assert.Throws<InvalidOperationException>(() => machine.Begin());
     }
 
     [Fact]
@@ -178,7 +178,7 @@ public class ConnectionMachineTests
     }
 
     [Theory]
-    [InlineData("""{"request":"browser","prompt":"","url":"https://vpn.example"}""", "Вход через браузер в версии для Windows пока не поддерживается.")]
+    [InlineData("""{"request":"browser","prompt":"","url":"https://vpn.example"}""", "Шлюз запросил вход в браузере, но выбран вход с кодом и паролем.")]
     [InlineData("""{"request":"new_kind","prompt":""}""", "Неизвестный запрос шлюза.")]
     public void Stops_on_requests_this_version_cannot_answer(string json, string note)
     {

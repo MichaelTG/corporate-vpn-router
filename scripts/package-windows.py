@@ -27,8 +27,10 @@ APP = ROOT / 'Platforms/Windows/src/Router.App/Router.App.csproj'
 ISS = ROOT / 'Platforms/Windows/installer/Router.iss'
 SKIP_STDLIB = {'test', 'tests', 'ensurepip', 'idlelib', 'site-packages', 'tkinter', 'turtledemo',
                '__pycache__', '_pyrepl', 'venv', 'lib2to3', 'pydoc_data'}
-# macOS-only parts of the engine: the selective TUN controller and its route helper client.
+# macOS-only parts of the engine: the selective TUN controller and its route helper.
+# Only the address parser of «Доступы» is kept from Selective.
 SKIP_ENGINE = ('__pycache__', 'Selective')
+SELECTIVE = ('analyze.py', 'domain_map.py', 'helper_client.py')
 
 
 def check(path, expected):
@@ -73,6 +75,9 @@ def publish(dest):
 
 def engine(dest, ocproxy):
     shutil.copytree(ROOT / 'Backend', dest, ignore=shutil.ignore_patterns(*SKIP_ENGINE))
+    (dest / 'Selective').mkdir()
+    for name in SELECTIVE:
+        shutil.copy2(ROOT / 'Backend/Selective' / name, dest / 'Selective' / name)
     shutil.copytree(TP / 'cpyvpn', dest / 'cpyvpn', ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copy2(ocproxy, dest / 'ocproxy.exe')
 

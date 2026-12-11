@@ -12,9 +12,10 @@ public class ConnectionControllerTests
     private readonly FakeEngine engine = new();
     private readonly MemoryLoginBook logins = new();
     private readonly CountingSound sound = new();
+    private readonly FakeBrowser browser = new();
 
     private ConnectionController Controller(IEngineLauncher? launcher = null, FakeOfficialClient? official = null) =>
-        new(launcher ?? engine, official ?? new FakeOfficialClient(), logins, new MemoryPasswords(), sound);
+        new(new ConnectionServices(launcher ?? engine, official ?? new FakeOfficialClient(), logins, new MemoryPasswords(), sound, browser));
 
     private static async Task<ConnectionSnapshot> WaitFor(ConnectionController controller, Func<ConnectionSnapshot, bool> condition)
     {
@@ -162,7 +163,7 @@ public class ConnectionControllerTests
     public async Task Changed_is_raised_through_the_given_context()
     {
         var context = new RecordingContext();
-        using var controller = new ConnectionController(engine, new FakeOfficialClient(), logins, new MemoryPasswords(), sound, context);
+        using var controller = new ConnectionController(new ConnectionServices(engine, new FakeOfficialClient(), logins, new MemoryPasswords(), sound, browser), context);
         controller.Changed += (_, _) => { };
         var attempt = controller.ConnectAsync();
         engine.Exit(0);
