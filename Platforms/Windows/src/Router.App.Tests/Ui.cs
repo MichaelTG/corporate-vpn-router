@@ -67,6 +67,20 @@ internal static class Ui
         return task.GetAwaiter().GetResult();
     }
 
+    /// <summary>Lets the window work until the condition holds, at most 10 s.</summary>
+    public static void Until(Func<bool> condition, string what)
+    {
+        var until = DateTime.UtcNow.AddSeconds(10);
+        while (!condition() && DateTime.UtcNow < until)
+        {
+            Application.DoEvents();
+            Thread.Sleep(5);
+        }
+
+        Assert.True(condition(), "never happened: " + what);
+        Pump();
+    }
+
     /// <summary>A posted call runs within a second: the window is not stuck.</summary>
     public static bool Answers(Control window)
     {

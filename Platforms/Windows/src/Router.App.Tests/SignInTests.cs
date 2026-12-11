@@ -57,7 +57,7 @@ public class SignInTests
 
             engine.Emit("""{"stage":"verifying_gateway"}""");
             engine.Emit("""{"stage":"gateway_dns_verified"}""");
-            Pump();
+            Until(() => controller.Snapshot.Note.Contains("Адрес шлюза подтверждён", StringComparison.Ordinal), "the gateway step on screen");
             Check("02-connecting");
 
             // The login typed before connecting answers the gateway by itself.
@@ -66,7 +66,7 @@ public class SignInTests
 
             // The code: a field, typed digits, Enter.
             engine.Emit("""{"request":"secret","prompt":"Введите код из SMS","factor":"otp"}""");
-            Pump(20);
+            Until(() => All(window).OfType<TextBox>().Any(box => Shown(box) && box.PlaceholderText != "Рабочий логин"), "the code field");
             var field = Find<TextBox>(window, box => box.PlaceholderText != "Рабочий логин");
             AssertInside(window, field);
             Check("03-code-asked");
@@ -79,7 +79,7 @@ public class SignInTests
 
             // The password: typed and sent with the button.
             engine.Emit("""{"request":"secret","prompt":"password:","factor":"password"}""");
-            Pump(20);
+            Until(() => All(window).OfType<Label>().Any(label => Shown(label) && label.Text == "Рабочий пароль"), "the password question");
             field = Find<TextBox>(window, box => box.PlaceholderText != "Рабочий логин");
             Type(field, "Pa ss\"1");
             Check("05-password-typed");
@@ -91,13 +91,13 @@ public class SignInTests
 
             engine.Emit("""{"stage":"authenticated"}""");
             engine.Emit("""{"stage":"connected","socks_port":1090}""");
-            Pump(20);
+            Until(() => All(window).OfType<Button>().Any(button => Shown(button) && button.Text == "Отключить рабочий туннель"), "«Подключено» on screen");
             Assert.Equal(ConnectionPhase.Connected, controller.Snapshot.Phase);
             Assert.DoesNotContain(All(window).OfType<TextBox>(), box => Shown(box) && box.Text.Length > 0);
             Check("06-connected");
 
             Click(Find<Button>(window, button => button.Text == "Отключить рабочий туннель"));
-            Pump(20);
+            Until(() => All(window).OfType<Button>().Any(button => Shown(button) && button.Text == "Подключить"), "«Подключить» again");
             Check("07-disconnected");
             window.Dispose();
             folder.Delete(recursive: true);

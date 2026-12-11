@@ -18,7 +18,6 @@ namespace Router.App.Tests;
 public class MainWindowLayoutTests
 {
     private const string Fingerprint = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
-    private const string LongNote = "Очень длинное пояснение шлюза, которое не помещается в одну строку и даже в несколько строк подряд, потому что шлюз иногда присылает длинные сообщения об ошибках с адресами, кодами и советами, и окно всё равно не должно менять свой размер, сдвигать кнопки или оставлять старые строки на экране. " + "Ещё текст. ";
 
     /// <summary>One sign-in as the engine sends it, from «Подключить» to the tunnel and back.</summary>
     private static readonly (string Name, string[] Lines)[] Script =
@@ -33,7 +32,7 @@ public class MainWindowLayoutTests
         ("08-other-ca", ["""{"request":"gateway_fingerprint","prompt":"Для vpn.corp.example нужен другой удостоверяющий центр. Введите SHA-256 сертификата CA шлюза из доверенного канала ИТ. Если его нет, отмените вход."}"""]),
         ("09-authenticated", ["""{"stage":"authenticated"}"""]),
         ("10-connected", ["""{"stage":"connected","socks_port":1090}"""]),
-        ("11-failed-long", ["{\"stage\":\"failed\",\"message\":" + System.Text.Json.JsonSerializer.Serialize(LongNote + LongNote) + "}"]),
+        ("11-failed", ["""{"stage":"failed","code":"OFFICIAL_CLIENT_MISSING"}"""]),
     ];
 
     [Fact]
@@ -69,9 +68,10 @@ public class MainWindowLayoutTests
                         Assert.DoesNotContain(StatusTexts.TrustNote, Texts(window), StringComparison.Ordinal);
                     }
 
-                    if (name == "11-failed-long")
+                    if (name == "11-failed")
                     {
-                        Assert.Contains("Очень длинное пояснение шлюза", Texts(window), StringComparison.Ordinal);
+                        // The reason of the failure, not a note about Check Point, is what the window says.
+                        Assert.Contains(snapshot.Note, Texts(window), StringComparison.Ordinal);
                     }
                     if (round == 0)
                     {
