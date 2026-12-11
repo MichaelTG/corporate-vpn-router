@@ -23,7 +23,7 @@ internal sealed class MainWindow : Form
     private readonly CheckPointSync sync;
     private readonly string sitesPath;
     private readonly StateDot dot = new();
-    private readonly Label title = new() { AutoSize = true, Font = new Font("Segoe UI", 15f, FontStyle.Bold), Margin = new Padding(6, 0, 0, 0) };
+    private readonly Label title = new() { AutoSize = true, MaximumSize = new Size(ContentWidth - 30, 0), Font = new Font("Segoe UI", 15f, FontStyle.Bold), Margin = new Padding(6, 0, 0, 0) };
     private readonly Label note = Wrapped();
     private readonly FlowLayoutPanel syncActions = Row();
     private readonly Button syncOpen = Large("Открыть Check Point");
@@ -130,6 +130,8 @@ internal sealed class MainWindow : Form
         mainActions.Controls.AddRange([primary, access, diagnose]);
 
         var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(22, 18, 22, 8) };
+        // A fixed width: text wraps to it, and no question can make the window chase its own size.
+        layout.MinimumSize = layout.MaximumSize = new Size(ContentWidth + layout.Padding.Horizontal, 0);
         layout.Controls.AddRange([state, note, syncActions, methodRow, accountRow, loginForm, promptBox, useCode, mainActions, Footer()]);
         Controls.Add(layout);
 
@@ -524,9 +526,13 @@ internal sealed class MainWindow : Form
         controller.Submit(string.Empty);
     }
 
-    private void OpenCheckPoint()
+    private async void OpenCheckPoint()
     {
-        if (!CheckPointSync.OpenCheckPoint())
+        // The signature check runs PowerShell; never on the window's thread.
+        syncOpen.Enabled = false;
+        var opened = await Task.Run(CheckPointSync.OpenCheckPoint).ConfigureAwait(true);
+        syncOpen.Enabled = true;
+        if (!opened)
         {
             Say("Не удалось открыть Check Point. Откройте его из меню «Пуск».");
         }

@@ -5,5 +5,6 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Router.Core.Tests" />
+    <InternalsVisibleTo Include="Router.App.Tests" />
   </ItemGroup>
 </Project>

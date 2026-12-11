@@ -10,11 +10,33 @@ internal static class Prompts
     public static PromptRequest For(EngineRequest request) => request.Kind switch
     {
         RequestKind.Username => new(request.Kind, "Логин", null, "Логин", InputMode.Text, "Продолжить"),
-        RequestKind.Trust => new(request.Kind, "Подтвердите привязку к шлюзу", request.Prompt, null, InputMode.None, "Подтвердить"),
+        RequestKind.Trust => new(request.Kind, "Подтвердите привязку к шлюзу", Readable(request.Prompt), null, InputMode.None, "Подтвердить"),
         RequestKind.GatewayFingerprint => new(request.Kind, "Другой удостоверяющий центр", request.Prompt, "SHA-256", InputMode.Text, "Продолжить"),
         RequestKind.Secret or RequestKind.Challenge => Secret(request),
         _ => throw new ArgumentOutOfRangeException(nameof(request), request.Name, "Not a question for the user."),
     };
+
+    /// <summary>The note above a question: what it is for, instead of the step that led to it.</summary>
+    public static string? NoteFor(RequestKind kind) => kind switch
+    {
+        RequestKind.Trust => StatusTexts.TrustNote,
+        RequestKind.GatewayFingerprint => StatusTexts.OtherCaNote,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Splits long unbroken runs, such as a SHA-256 in hex, into groups of eight. A word wider
+    /// than the window cannot wrap, and the window must never have to grow for one.
+    /// </summary>
+    public static string Readable(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return System.Text.RegularExpressions.Regex.Replace(text, "[0-9A-Fa-f:]{24,}", match =>
+        {
+            var hex = match.Value.Replace(":", string.Empty, StringComparison.Ordinal);
+            return string.Join(' ', Enumerable.Range(0, (hex.Length + 7) / 8).Select(i => hex.Substring(i * 8, Math.Min(8, hex.Length - (i * 8)))));
+        });
+    }
 
     private static PromptRequest Secret(EngineRequest request)
     {

@@ -88,6 +88,21 @@ class WindowsMachine(unittest.TestCase):
         self.assertEqual(status, 'Valid')
         self.assertIn('Microsoft', subject)
 
+    def test_a_hung_tool_and_its_children_end_at_the_limit(self):
+        import subprocess
+        import time
+        # The child starts a grandchild that keeps the output pipes open and sleeps.
+        child = ('import subprocess, sys, time; '
+                 'subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"]); time.sleep(120)')
+        started = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            cw.bounded([sys.executable, '-c', child], timeout=2)
+        self.assertLess(time.monotonic() - started, 20)
+
+    def test_bounded_returns_what_the_tool_printed(self):
+        result = cw.bounded([sys.executable, '-c', 'print("ok")'], timeout=30)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, b'ok'))
+
     def test_no_official_client_on_a_clean_machine(self):
         with self.assertRaises(Refused):
             cw.trac()

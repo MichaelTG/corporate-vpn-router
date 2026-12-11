@@ -4,12 +4,15 @@ using System.Text;
 
 namespace Router.Windows;
 
-/// <summary>The result of one engine script: its exit code and its stdout.</summary>
-public sealed record ScriptResult(int Code, string Output)
+/// <summary>The result of one engine script: its exit code, its stdout and the end of its stderr.</summary>
+public sealed record ScriptResult(int Code, string Output, string Error = "", bool TimedOut = false)
 {
     public static ScriptResult Failed { get; } = new(-1, string.Empty);
 
     public bool Succeeded => Code == 0;
+
+    /// <summary>The last line of stderr, for the journal. Engine scripts print no secrets there.</summary>
+    public string ErrorLine => Error.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? string.Empty;
 }
 
 /// <summary>
@@ -51,7 +54,7 @@ public sealed class EngineScripts(EngineLayout layout)
         try
         {
             var output = process.StandardOutput.ReadToEndAsync(limit.Token);
-            _ = process.StandardError.ReadToEndAsync(limit.Token);
+            var errors = process.StandardError.ReadToEndAsync(limit.Token);
             if (input is not null)
             {
                 await process.StandardInput.WriteAsync(input.AsMemory(), limit.Token).ConfigureAwait(false);
@@ -59,10 +62,11 @@ public sealed class EngineScripts(EngineLayout layout)
 
             process.StandardInput.Close();
             await process.WaitForExitAsync(limit.Token).ConfigureAwait(false);
-            return new ScriptResult(process.ExitCode, (await output.ConfigureAwait(false)).Trim());
+            return new ScriptResult(process.ExitCode, (await output.ConfigureAwait(false)).Trim(), (await errors.ConfigureAwait(false)).Trim());
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException)
         {
+            var timedOut = error is OperationCanceledException && !cancellationToken.IsCancellationRequested;
             try
             {
                 process.Kill(entireProcessTree: true);
@@ -72,7 +76,7 @@ public sealed class EngineScripts(EngineLayout layout)
                 // Already gone.
             }
 
-            return ScriptResult.Failed;
+            return ScriptResult.Failed with { TimedOut = timedOut };
         }
     }
 

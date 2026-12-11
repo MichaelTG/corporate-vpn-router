@@ -11,8 +11,10 @@ public sealed class CheckPointInstall
 {
     private const string Signer = "O=Check Point Software Technologies Ltd";
     private static readonly string[] ClientFolders = [@"CheckPoint\Endpoint Connect", @"CheckPoint\Endpoint Security\Endpoint Connect"];
-    private readonly Dictionary<string, (long Size, DateTime Written)> verified = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Lock gate = new();
+    // Shared by every lookup: each PowerShell run can take many seconds on a managed laptop.
+    private static readonly Dictionary<string, (long Size, DateTime Written)> Verified = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Lock Gate = new();
+    private static readonly TimeSpan SignatureLimit = TimeSpan.FromSeconds(30);
 
     private CheckPointInstall(string folder) => Folder = folder;
 
@@ -45,9 +47,9 @@ public sealed class CheckPointInstall
         }
 
         var stamp = (file.Length, file.LastWriteTimeUtc);
-        lock (gate)
+        lock (Gate)
         {
-            if (verified.TryGetValue(path, out var known) && known == stamp)
+            if (Verified.TryGetValue(path, out var known) && known == stamp)
             {
                 return true;
             }
@@ -58,9 +60,9 @@ public sealed class CheckPointInstall
             return false;
         }
 
-        lock (gate)
+        lock (Gate)
         {
-            verified[path] = stamp;
+            Verified[path] = stamp;
         }
 
         return true;
@@ -131,8 +133,31 @@ public sealed class CheckPointInstall
                 return false;
             }
 
-            var text = process.StandardOutput.ReadToEnd();
-            if (!process.WaitForExit(30_000) || process.ExitCode != 0)
+            // Both pipes are drained and the whole run is bounded: a PowerShell that blocks
+            // on a full stderr pipe or on a revocation lookup must never hang a connection.
+            using var limit = new CancellationTokenSource(SignatureLimit);
+            var output = process.StandardOutput.ReadToEndAsync(limit.Token);
+            var errors = process.StandardError.ReadToEndAsync(limit.Token);
+            try
+            {
+                Task.WaitAll([output, errors, process.WaitForExitAsync(limit.Token)], limit.Token);
+            }
+            catch (Exception error) when (error is OperationCanceledException or AggregateException)
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (Exception gone) when (gone is InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    // Already gone.
+                }
+
+                return false;
+            }
+
+            var text = output.Result;
+            if (process.ExitCode != 0)
             {
                 return false;
             }

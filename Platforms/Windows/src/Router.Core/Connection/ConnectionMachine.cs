@@ -299,7 +299,7 @@ public sealed class ConnectionMachine
             prompt = prompt with { CanRemember = true };
         }
 
-        Set(ConnectionPhase.AwaitingInput, StatusTexts.AwaitingLogin, Snapshot.Note, prompt);
+        Set(ConnectionPhase.AwaitingInput, StatusTexts.AwaitingLogin, Prompts.NoteFor(request.Kind) ?? Snapshot.Note, prompt);
         return [];
     }
 

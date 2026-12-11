@@ -21,6 +21,8 @@ public static class StatusTexts
     public const string ConnectedNote = "SOCKS5h доступен на 127.0.0.1:1090.";
     public const string TunnelClosed = "Туннель закрыт.";
     public const string AnswerSent = "Ответ отправлен. Ждём шлюз.";
+    public const string TrustNote = "Router впервые подключается к этому шлюзу с этого компьютера. Проверьте имя шлюза и нажмите «Подтвердить». Больше этот вопрос не появится.";
+    public const string OtherCaNote = "Шлюз предъявил сертификат другого удостоверяющего центра. Введите его SHA-256 из доверенного канала ИТ или отмените вход.";
     public const string LoginNotSaved = "Шлюз принял вход, но сохранить логин не удалось.";
     public const string SavedPasswordSent = "Пароль отправлен. Ждём ответа шлюза.";
     public const string PasswordNotSaved = "Вход подтверждён. Сохранить пароль в диспетчере учётных данных не удалось.";
@@ -36,6 +38,14 @@ public static class StatusTexts
     public const string BrowserNote = "Завершите вход в открывшемся браузере. После этого Router продолжит подключение автоматически.";
     public const string BrowserAddressRefused = "Шлюз прислал неожиданный адрес для входа в браузере. Подключение остановлено.";
     public const string AttemptEnded = "Попытка входа завершилась.";
+
+    /// <summary>The attempt was stopped because one preparation step made no progress.</summary>
+    public static string Stalled(string step, TimeSpan limit)
+    {
+        var minutes = Math.Max(1, (int)Math.Round(limit.TotalMinutes));
+        var where = string.IsNullOrWhiteSpace(step) ? string.Empty : " Шаг: «" + step.Trim().TrimEnd('…', '.') + "».";
+        return $"Подключение остановлено: {minutes} мин. без ответа от шлюза или Check Point.{where} Нажмите «Подключить» ещё раз. Если повторится, пришлите журнал (Диагностика → Открыть журнал).";
+    }
 
     public static readonly FrozenDictionary<string, string> StageNotes = new Dictionary<string, string>(StringComparer.Ordinal)
     {

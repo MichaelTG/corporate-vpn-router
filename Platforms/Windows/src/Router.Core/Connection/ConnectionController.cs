@@ -145,6 +145,7 @@ public sealed class ConnectionController : IDisposable
 
         _ = RunAsync(current);
         _ = PumpAsync(current);
+        _ = WatchAsync(current);
         return current.Completion;
     }
 
@@ -213,6 +214,7 @@ public sealed class ConnectionController : IDisposable
     {
         await foreach (var command in current.Inbox.Reader.ReadAllAsync().ConfigureAwait(false))
         {
+            current.LastActivity = System.Diagnostics.Stopwatch.GetTimestamp();
             if (command is EngineGone gone)
             {
                 lock (gate)
@@ -241,6 +243,41 @@ public sealed class ConnectionController : IDisposable
 
             Publish();
             await ExecuteAsync(current, effects).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// How long a preparation step may stay silent. Every step before the login questions
+    /// is bounded in the engine; a step that still makes no progress is a hang, and the
+    /// window must say so instead of loading forever. Login questions and the browser
+    /// login wait for the user and are not watched.
+    /// </summary>
+    internal TimeSpan StallLimit { get; set; } = TimeSpan.FromMinutes(2);
+
+    private async Task WatchAsync(Attempt current)
+    {
+        var interval = StallLimit / 8 < TimeSpan.FromSeconds(5) ? StallLimit / 8 : TimeSpan.FromSeconds(5);
+        while (!current.Completion.IsCompleted)
+        {
+            await Task.WhenAny(Task.Delay(interval), current.Completion).ConfigureAwait(false);
+            string? step = null;
+            lock (gate)
+            {
+                var snapshot = machine.Snapshot;
+                if (attempt == current && snapshot.Phase == ConnectionPhase.Connecting && snapshot.Title != StatusTexts.BrowserTitle
+                    && System.Diagnostics.Stopwatch.GetElapsedTime(current.LastActivity) > StallLimit)
+                {
+                    step = snapshot.Note;
+                }
+            }
+
+            if (step is not null)
+            {
+                Disconnect(StatusTexts.Stalled(step, StallLimit));
+                // Also when the step that hangs is the app's own work and the queue cannot run.
+                current.Process.Terminate();
+                return;
+            }
         }
     }
 
@@ -400,6 +437,9 @@ public sealed class ConnectionController : IDisposable
         public CancellationTokenSource Cancellation { get; } = new();
 
         public Task Completion => finished.Task;
+
+        /// <summary>When the attempt last heard from the engine or the user.</summary>
+        public long LastActivity { get; set; } = System.Diagnostics.Stopwatch.GetTimestamp();
 
         public void Finish() => finished.TrySetResult();
     }

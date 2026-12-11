@@ -680,11 +680,13 @@ internal sealed class AccessWindow : Form
         editor.SetLists(beforeLogin.Text, suffixes.Text);
         var before = editor.Draft.Clone();
         var note = editor.Import(data);
-        if (!editor.Draft.Equals(before))
+        var changed = !editor.Draft.Equals(before);
+        if (changed)
         {
             ChangedDraft();
         }
 
+        services.Log.Write("sites", "import " + Path.GetFileName(dialog.FileName) + " (" + data.Length + " bytes): " + note + " Rules now: " + editor.Draft.Sites.Count);
         settingsNote.Text = note;
     }
 
@@ -734,6 +736,14 @@ internal sealed class AccessWindow : Form
         settingsNote.Text = "Предыдущие правила загружены в черновик. Проверьте и сохраните.";
     }
 
+    private static readonly TimeSpan SaveLimit = TimeSpan.FromSeconds(120);
+
+    internal static string SaveText(ScriptResult result) =>
+        result.Output.Length > 0 ? result.Output
+        : result.TimedOut ? "Не сохранено: Check Point не ответил за 2 минуты. Повторите сохранение."
+        : result.Code == -1 && result.Error.Length == 0 ? "Не сохранено: движок Router не запустился. Переустановите Router."
+        : "Не сохранено: ошибка движка. Подробности в журнале (Диагностика → Открыть журнал).";
+
     private async Task SaveAsync()
     {
         if (editing is not null)
@@ -764,10 +774,12 @@ internal sealed class AccessWindow : Form
 
         saving = true;
         RefreshState();
+        // The first save asks Check Point for the gateway name; its signature check can be slow.
+        settingsNote.Text = "Сохраняем. Первое сохранение сверяет имя шлюза с Check Point и может занять до минуты.";
         ScriptResult result;
         try
         {
-            result = await services.Scripts.RunAsync("rules_windows.py", ["save", temporary], null, TimeSpan.FromSeconds(30)).ConfigureAwait(true);
+            result = await services.Scripts.RunAsync("rules_windows.py", ["save", temporary], null, SaveLimit).ConfigureAwait(true);
         }
         finally
         {
@@ -782,8 +794,10 @@ internal sealed class AccessWindow : Form
             }
         }
 
-        settingsNote.Text = result.Output.Length > 0 ? result.Output : "Не сохранено: движок Router не запустился.";
-        services.Log.Write("sites", result.Succeeded ? "saved" : "save refused");
+        settingsNote.Text = SaveText(result);
+        services.Log.Write("sites", result.Succeeded ? "saved"
+            : result.TimedOut ? "save timed out"
+            : "save refused: " + (result.Output.Length > 0 ? result.Output : result.ErrorLine));
         if (result.Succeeded)
         {
             editor.Saved();

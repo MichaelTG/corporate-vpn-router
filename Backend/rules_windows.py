@@ -46,12 +46,14 @@ def verify_gateway(cfg):
     except (OSError, ValueError):
         site = None
     if not site:
+        import subprocess
         from trust import official_info, Refused
         try:
             site = official_info()[0]
-        except Refused:
-            # Without a binding or Check Point the gateway is unknown; the engine
-            # checks it again before every connection.
+        except (Refused, OSError, ValueError, subprocess.SubprocessError):
+            # Without a binding or an answer from Check Point the gateway is unknown.
+            # The engine checks the gateway before every connection, and the first
+            # connection saves its name for the next save.
             return
     if any(site == r['domain'] or (r['scope'] == 'tree' and site.endswith('.' + r['domain']))
            for r in cfg['sites']) and site not in cfg['beforeLogin']:

@@ -54,6 +54,44 @@ def system_root():
     return Path(_machine_value(r'SOFTWARE\Microsoft\Windows NT\CurrentVersion', 'SystemRoot'))
 
 
+def bounded(command, timeout, env=None):
+    """subprocess.run with a hard bound: on timeout the whole process tree is ended.
+
+    subprocess.run kills only the direct child and then waits for its pipes without a
+    limit, which never returns if a grandchild inherited them.
+    """
+    import sys
+    import time
+    name = Path(command[0]).name
+    if name.lower() == 'powershell.exe':
+        name = 'signature check'
+    elif len(command) > 1:
+        name += ' ' + command[1]
+    started = time.monotonic()
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               env=env, creationflags=NO_WINDOW)
+    try:
+        out, err = process.communicate(timeout=timeout)
+        # Timings only, for the journal: no output of the tool.
+        print('check point: %s %.1f s, exit %s' % (name, time.monotonic() - started, process.returncode),
+              file=sys.stderr, flush=True)
+    except subprocess.TimeoutExpired:
+        print('check point: %s timed out after %d s' % (name, timeout), file=sys.stderr, flush=True)
+        taskkill = system_root() / 'System32/taskkill.exe'
+        try:
+            subprocess.run([str(taskkill), '/T', '/F', '/PID', str(process.pid)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, creationflags=NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        process.kill()
+        try:
+            process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        raise subprocess.TimeoutExpired(command, timeout) from None
+    return subprocess.CompletedProcess(command, process.returncode, out, err)
+
+
 def signature(path):
     """Authenticode status and signer subject, as Windows itself reports them."""
     shell = system_root() / 'System32/WindowsPowerShell/v1.0/powershell.exe'
@@ -64,9 +102,8 @@ def signature(path):
     env = {key: value for key, value in os.environ.items() if key.upper() != 'PSMODULEPATH'}
     env['CVR_SIGNED_FILE'] = str(path)
     try:
-        result = subprocess.run([str(shell), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-                                 '-Command', script], capture_output=True, timeout=30, env=env,
-                                stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        result = bounded([str(shell), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                          '-Command', script], timeout=30, env=env)
         report = json.loads(result.stdout.decode('utf-8', 'replace').strip())
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None, ''
@@ -93,8 +130,7 @@ def trac():
 
 
 def run_trac(*arguments, timeout):
-    return subprocess.run([str(trac()), *arguments], capture_output=True, timeout=timeout,
-                          stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    return bounded([str(trac()), *arguments], timeout=timeout)
 
 
 def accepted_fingerprints(cn):

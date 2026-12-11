@@ -156,6 +156,18 @@ public class ConnectionMachineTests
     }
 
     [Fact]
+    public void Trust_question_explains_itself_and_groups_the_fingerprint()
+    {
+        var machine = new ConnectionMachine(new MemoryLoginBook(), new MemoryPasswords());
+        machine.Begin();
+        machine.Apply(EngineProtocol.Parse("""{"stage":"gateway_dns_verified"}"""u8.ToArray())!);
+        machine.Apply(EngineProtocol.Parse("""{"request":"trust","prompt":"vpn.example (192.0.2.1)\nSHA-256 CA: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}"""u8.ToArray())!);
+
+        Assert.Equal(StatusTexts.TrustNote, machine.Snapshot.Note);
+        Assert.Equal("vpn.example (192.0.2.1)\nSHA-256 CA: 9f86d081 884c7d65 9a2feaa0 c55ad015 a3bf4f1b 2b0b822c d15d6c15 b0f00a08", machine.Snapshot.Prompt!.Detail);
+    }
+
+    [Fact]
     public void Trust_is_confirmed_with_accept_whatever_is_typed()
     {
         machine.Begin();

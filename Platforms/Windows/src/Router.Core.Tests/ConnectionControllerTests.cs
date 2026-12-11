@@ -190,3 +190,61 @@ public class ConnectionControllerTests
         }
     }
 }
+
+public class StalledAttemptTests
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
+    private readonly FakeEngine engine = new();
+
+    private ConnectionController Controller() =>
+        new(new ConnectionServices(engine, new FakeOfficialClient(), new MemoryLoginBook(), new MemoryPasswords(), new CountingSound(), new FakeBrowser()))
+        {
+            StallLimit = TimeSpan.FromMilliseconds(300),
+        };
+
+    [Fact]
+    public async Task A_silent_preparation_step_is_stopped_with_its_name()
+    {
+        using var controller = Controller();
+        var attempt = controller.ConnectAsync();
+        engine.Emit("""{"stage":"gateway_dns_verified"}""");
+
+        await attempt.WaitAsync(Timeout);
+
+        Assert.Equal(ConnectionPhase.Idle, controller.Snapshot.Phase);
+        Assert.StartsWith("Подключение остановлено: 1 мин. без ответа", controller.Snapshot.Note, StringComparison.Ordinal);
+        Assert.Contains("«Адрес шлюза подтверждён. Проверяем сертификат»", controller.Snapshot.Note, StringComparison.Ordinal);
+        // The real engine process ignores a second stop request.
+        Assert.True(engine.Terminated >= 1);
+    }
+
+    [Fact]
+    public async Task A_login_question_waits_for_the_user()
+    {
+        using var controller = Controller();
+        _ = controller.ConnectAsync();
+        engine.Emit("""{"request":"username","prompt":"Логин","site":"vpn.example","pin":"ab","realm":"otp"}""");
+
+        await Task.Delay(TimeSpan.FromSeconds(1));
+
+        Assert.Equal(ConnectionPhase.AwaitingInput, controller.Snapshot.Phase);
+        Assert.Equal(0, engine.Terminated);
+        controller.Disconnect();
+    }
+
+    [Fact]
+    public async Task Steady_progress_is_not_a_stall()
+    {
+        using var controller = Controller();
+        _ = controller.ConnectAsync();
+        foreach (var stage in new[] { "verifying_gateway", "gateway_dns_lookup", "gateway_dns_verified", "gateway_anchor_verified", "gateway_capabilities", "transport_preflight" })
+        {
+            engine.Emit($$"""{"stage":"{{stage}}"}""");
+            await Task.Delay(TimeSpan.FromMilliseconds(150));
+        }
+
+        Assert.Equal(ConnectionPhase.Connecting, controller.Snapshot.Phase);
+        Assert.Equal(0, engine.Terminated);
+        controller.Disconnect();
+    }
+}

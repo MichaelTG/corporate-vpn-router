@@ -49,6 +49,22 @@ class RulesTest(unittest.TestCase):
         self.assertIn('шлюза', str(raised.exception))
         self.assertFalse((self.data / 'work-sites.json').exists())
 
+    def test_a_slow_or_broken_check_point_does_not_block_saving(self):
+        import subprocess
+        import trust
+        (self.data / 'ssl-site.json').unlink()
+        for failure in (subprocess.TimeoutExpired('powershell.exe', 30), OSError('no service'), trust.Refused('OFFICIAL_CLIENT_MISSING')):
+            with mock.patch.object(trust, 'official_info', side_effect=failure):
+                self.assertEqual(rules_windows.save(self.draft(PROFILE)), 'Список сохранён. Новые правила применены.')
+
+    def test_check_point_gateway_is_checked_when_it_answers(self):
+        import trust
+        (self.data / 'ssl-site.json').unlink()
+        covered = dict(PROFILE, sites=[{'domain': 'example', 'scope': 'tree'}], beforeLogin=[])
+        with mock.patch.object(trust, 'official_info', return_value=('vpn.example', '192.0.2.1', 'Idle')):
+            with self.assertRaises(rules_windows.Conflict):
+                rules_windows.save(self.draft(covered))
+
     def test_invalid_profile_is_refused_with_a_message(self):
         bad = dict(PROFILE, sites=[{'domain': 'git.example', 'scope': 'exact', 'alias': 'other'}])
         with self.assertRaises(rules_windows.Conflict) as raised:

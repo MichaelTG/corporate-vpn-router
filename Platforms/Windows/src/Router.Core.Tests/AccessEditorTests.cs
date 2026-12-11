@@ -115,13 +115,65 @@ public class AccessEditorTests
     public void Export_and_import_round_trip_the_rules()
     {
         var source = new AccessEditor(Profile("""{"version":2,"sites":[{"domain":"git.example","scope":"exact","tcp":[22],"alias":"git"}],"beforeLogin":[],"searchDomains":["example"],"ports":[443]}"""));
-        var target = new AccessEditor(Basic());
+        var target = new AccessEditor(Profile("""{"version":2,"sites":[],"beforeLogin":[],"ports":[443]}"""));
 
-        Assert.Equal(string.Empty, target.Import(source.Export()));
+        Assert.Equal(AccessEditor.ImportedNote(1, 1, 0), target.Import(source.Export()));
 
         Assert.Equal(source.Draft.Sites, target.Draft.Sites);
-        Assert.Equal(["vpn.corp.example"], target.Draft.BeforeLogin);
         Assert.Equal(["example"], target.Draft.SearchDomains!);
+    }
+
+    [Fact]
+    public void Import_adds_to_rules_typed_by_hand()
+    {
+        var mine = """{"version":2,"sites":[{"domain":"superset.corp.example","scope":"exact","tcp":"*"},{"domain":"owa.example","scope":"exact","tcp":"*"}],"beforeLogin":[],"ports":[443]}""";
+        var editor = new AccessEditor(Profile(mine));
+        var mac = """{"version":2,"sites":[{"domain":"corp.example","scope":"tree","tcp":"*"},{"domain":"owa.example","scope":"tree","tcp":"*"},{"domain":"db.corp.example","scope":"exact","tcp":"*","alias":"db"}],"beforeLogin":["vpn.example","login.example"],"ports":[443]}""";
+
+        var note = editor.Import(Encoding.UTF8.GetBytes(mac));
+
+        Assert.Equal(AccessEditor.ImportedNote(3, 2, 1), note);
+        Assert.Contains("«Сохранить»", note, StringComparison.Ordinal);
+        Assert.Equal(["superset.corp.example", "owa.example", "corp.example", "db.corp.example"], editor.Draft.Sites.Select(rule => rule.Domain));
+        Assert.Equal(SiteScope.Tree, editor.Draft.Sites[1].Scope);
+        Assert.Equal(["vpn.example", "login.example"], editor.Draft.BeforeLogin);
+        Assert.True(editor.Changed);
+    }
+
+    [Fact]
+    public void A_file_without_rules_changes_nothing()
+    {
+        var mine = """{"version":2,"sites":[{"domain":"superset.corp.example","scope":"exact","tcp":"*"}],"beforeLogin":[],"ports":[443]}""";
+        var editor = new AccessEditor(Profile(mine));
+
+        Assert.Equal(AccessEditor.ImportEmpty, editor.Import("""{"kind":"work-rules","sites":[],"ports":[443],"searchDomains":[]}"""u8.ToArray()));
+        Assert.Equal(AccessEditor.ImportEmpty, editor.Import("""{"version":2,"sites":[],"beforeLogin":[],"ports":[443]}"""u8.ToArray()));
+        Assert.False(editor.Changed);
+        Assert.Single(editor.Draft.Sites);
+    }
+
+    [Fact]
+    public void Importing_the_same_file_twice_changes_nothing_the_second_time()
+    {
+        var editor = new AccessEditor(Basic());
+        var file = """{"version":2,"sites":[{"domain":"db.other.example","scope":"exact","tcp":"*","alias":"db"}],"beforeLogin":[],"ports":[443]}"""u8.ToArray();
+
+        editor.Import(file);
+        var once = editor.Draft.ToJson();
+
+        Assert.Equal(AccessEditor.ImportedNote(1, 0, 0), editor.Import(file));
+        Assert.Equal(once, editor.Draft.ToJson());
+    }
+
+    [Fact]
+    public void A_short_name_taken_by_another_rule_is_not_imported()
+    {
+        var editor = new AccessEditor(Profile("""{"version":2,"sites":[{"domain":"git.a.example","scope":"exact","alias":"git"}],"beforeLogin":[],"ports":[443]}"""));
+
+        editor.Import("""{"version":2,"sites":[{"domain":"git.b.example","scope":"exact","alias":"git"}],"beforeLogin":[],"ports":[443]}"""u8.ToArray());
+
+        Assert.Null(editor.Draft.Sites[1].Alias);
+        Assert.Equal("git", editor.Draft.Sites[0].Alias);
     }
 
     [Fact]

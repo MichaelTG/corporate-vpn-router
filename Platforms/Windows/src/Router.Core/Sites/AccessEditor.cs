@@ -322,6 +322,71 @@ public sealed class AccessEditor
     }
 
     /// <summary>«Импорт…»: rules, one shared exact rule or a whole profile. Returns the note.</summary>
+    public const string ImportEmpty = "В файле нет правил. Список не изменён.";
+
+    /// <summary>
+    /// Import adds to the list instead of replacing it: new names are added, a name already in
+    /// the list takes the imported rule, the lists before login and the suffixes are joined.
+    /// A file without rules changes nothing. The rules apply after «Сохранить».
+    /// </summary>
+    private string Merge(WorkProfile incoming)
+    {
+        if (incoming.Sites.Count == 0)
+        {
+            return ImportEmpty;
+        }
+
+        var next = Draft.Clone();
+        next.Version = Math.Max(next.Version, incoming.Version);
+        int added = 0, updated = 0;
+        foreach (var rule in incoming.Sites)
+        {
+            var index = next.Sites.FindIndex(old => old.Domain == rule.Domain);
+            // A short name taken by another rule stays with that rule.
+            var imported = rule.Alias is { } alias && next.Sites.Any(old => old.Domain != rule.Domain && old.Alias == alias) ? rule with { Alias = null } : rule;
+            if (index < 0)
+            {
+                if (next.Sites.Count >= WorkProfile.MaxSites)
+                {
+                    return $"В списке уже {WorkProfile.MaxSites} правил. Список не изменён.";
+                }
+
+                next.Sites.Add(imported);
+                added++;
+            }
+            else if (next.Sites[index] != imported)
+            {
+                next.Sites[index] = imported;
+                updated++;
+            }
+        }
+
+        foreach (var host in incoming.BeforeLogin.Where(host => !next.BeforeLogin.Contains(host)))
+        {
+            next.BeforeLogin.Add(host);
+        }
+
+        var suffixes = (next.SearchDomains ?? []).Concat(incoming.SearchDomains ?? []).Distinct(StringComparer.Ordinal).ToList();
+        next.SearchDomains = suffixes.Count == 0 ? null : suffixes;
+        if (next.Equals(Draft))
+        {
+            return ImportedNote(incoming.Sites.Count, 0, 0);
+        }
+
+        if (added + updated > 0 && next.Version < 2 && next.Sites.Any(rule => rule.Tcp is not null || rule.Alias is not null))
+        {
+            next.Version = 2;
+        }
+
+        Draft = next;
+        return ImportedNote(incoming.Sites.Count, added, updated);
+    }
+
+    public static string ImportedNote(int inFile, int added, int updated) =>
+        added + updated == 0
+            ? $"Правил в файле: {inFile}. Все они уже есть в списке."
+            : $"Правил в файле: {inFile}. Добавлено: {added}, обновлено: {updated}. Нажмите «Сохранить», чтобы применить.";
+
     public string Import(byte[] data)
     {
         ArgumentNullException.ThrowIfNull(data);
@@ -342,16 +407,12 @@ public sealed class AccessEditor
             {
                 case "work-rules":
                 {
-                    var next = Draft.Clone();
-                    next.Version = 2;
-                    next.Sites.Clear();
-                    next.Sites.AddRange(root["sites"]!.AsArray().Select(row => WorkProfile.RuleFrom(row!.AsObject())));
-                    var suffixes = root["searchDomains"]!.AsArray().Select(item => item!.GetValue<string>()).ToList();
-                    next.SearchDomains = suffixes.Count == 0 ? null : suffixes;
-                    next.Ports.Clear();
-                    next.Ports.AddRange(root["ports"]!.AsArray().Select(port => port!.GetValue<int>()));
-                    Draft = next;
-                    return string.Empty;
+                    var incoming = new WorkProfile { Version = 2 };
+                    incoming.Sites.AddRange(root["sites"]!.AsArray().Select(row => WorkProfile.RuleFrom(row!.AsObject())));
+                    incoming.SearchDomains = [.. root["searchDomains"]?.AsArray().Select(item => item!.GetValue<string>()) ?? []];
+                    incoming.Ports.Clear();
+                    incoming.Ports.AddRange(root["ports"]?.AsArray().Select(port => port!.GetValue<int>()) ?? [443]);
+                    return Merge(incoming);
                 }
 
                 case "exact-tcp-rule":
@@ -366,16 +427,7 @@ public sealed class AccessEditor
                 }
 
                 default:
-                {
-                    var profile = WorkProfile.From(root);
-                    if (profile.Sites.Count is < 1 or > WorkProfile.MaxSites)
-                    {
-                        return Unreadable;
-                    }
-
-                    Draft = profile;
-                    return "Импортирован черновик. Проверьте область доменов и адреса до входа.";
-                }
+                    return Merge(WorkProfile.From(root));
             }
         }
         catch (FormatException error) when (error.Message != "profile format" && error.Message.Any(char.IsLetter) && error.Message.Any(c => c is >= 'А' and <= 'я'))
