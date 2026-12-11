@@ -69,6 +69,8 @@ internal sealed class DiagnosticsWindow : Form
         layout.Controls.AddRange([heading, table, actions, status, version]);
         Controls.Add(layout);
         FixSize(layout, 120);
+        // Messages appear after the window is sized: they wrap inside it instead of running past its edge.
+        status.MaximumSize = new Size(ClientSize.Width - layout.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth, 0);
 
         controller.ChecksChanged += (_, findings) => Render(findings);
         controller.Changed += (_, snapshot) => RenderButtons(snapshot);

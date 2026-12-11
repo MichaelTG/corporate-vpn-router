@@ -91,6 +91,8 @@ def shot(name):
                 texts.write(f'== {title}\n')
                 texts.writelines(f'{kind}: {text}\n' for kind, text in items)
     note('shot ' + stem)
+    for title in (MAIN, ACCESS, DIAGNOSTICS):
+        check_inside(title)
 
 
 def find(title, name, kind='Button', timeout=10):
@@ -99,7 +101,44 @@ def find(title, name, kind='Button', timeout=10):
     return spec.wrapper_object()
 
 
+def front(title):
+    """Brings the window forward, as a person clicks on it before using it."""
+    window(title).wrapper_object().set_focus()
+    time.sleep(0.3)
+
+
+def close_explorer():
+    """Explorer windows Router opened to show a file: a person closes them with ×."""
+    for top in desktop.windows(class_name='CabinetWClass'):
+        rect = top.rectangle()
+        top.set_focus()
+        mouse.click(coords=(rect.right - 23, rect.top + 15))
+        note('closed Explorer: ' + top.window_text())
+        time.sleep(1)
+
+
+def check_inside(title):
+    """Every visible text of the window lies inside it: nothing runs past an edge."""
+    try:
+        spec = desktop.window(title=title, control_type='Window')
+        if not spec.exists(timeout=0.3):
+            return
+        top = spec.wrapper_object()
+        frame = top.rectangle()
+        for element in top.descendants():
+            if element.element_info.control_type not in ('Text', 'Button', 'RadioButton', 'CheckBox', 'Edit') or not shown(element) or not element.window_text():
+                continue
+            box = element.rectangle()
+            if box.width() <= 0 or box.height() <= 0:
+                continue
+            if box.left < frame.left or box.right > frame.right + 1 or box.top < frame.top or box.bottom > frame.bottom + 1:
+                problem(f'«{element.window_text()[:60]}» runs past the edge of {title}: {box} outside {frame}')
+    except Exception as error:
+        note('edge check failed ' + repr(error))
+
+
 def click(title, name, kind='Button', timeout=10):
+    front(title)
     element = find(title, name, kind, timeout)
     if not element.is_enabled():
         problem(f'«{name}» is shown but disabled')
@@ -342,21 +381,21 @@ def diagnostics():
         click(DIAGNOSTICS, 'Проверить Check Point…')
         until(lambda: has_text(DIAGNOSTICS, 'Отчёт сохранён') or has_text(DIAGNOSTICS, 'не удалось'), 'the Check Point report', 90)
         shot('diagnostics-check-point')
+        close_explorer()
     except Exception as error:
         problem('«Проверить Check Point…»: ' + repr(error))
     try:
         click(DIAGNOSTICS, 'Открыть журнал')
         time.sleep(3)
         shot('diagnostics-log-opened')
-        log_window = desktop.window(title_re='.*router.*', control_type='Window')
-        if log_window.exists(timeout=2):
-            close(log_window.wrapper_object().window_text())
+        close_explorer()
     except Exception as error:
         problem('«Открыть журнал»: ' + repr(error))
     close(DIAGNOSTICS)
 
 
 def type_login(login):
+    front(MAIN)
     boxes = edit_boxes(MAIN, secret=False)
     if not boxes:
         problem('no login field in the main window')
@@ -420,6 +459,7 @@ def sign_in():
     until(lambda: has_text(MAIN, 'Шлюз ждёт вашего ответа') and edit_boxes(MAIN, secret=True), 'the code question with a field', 30)
     shot('signin-code-asked')
     check_main('code asked')
+    front(MAIN)
     boxes = edit_boxes(MAIN, secret=True)
     if not boxes:
         problem('no hidden-text field for the answer')
@@ -432,6 +472,7 @@ def sign_in():
     until(lambda: has_text(MAIN, 'Рабочий пароль'), 'the password question', 30)
     shot('signin-password-asked')
     check_main('password asked')
+    front(MAIN)
     boxes = edit_boxes(MAIN, secret=True)
     if not boxes:
         problem('no hidden-text field for the answer')
