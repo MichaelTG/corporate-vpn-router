@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="Router.App/Router.App.csproj" />
+  <Project Path="Router.Core.Tests/Router.Core.Tests.csproj" />
+  <Project Path="Router.Core/Router.Core.csproj" />
+  <Project Path="Router.Windows/Router.Windows.csproj" />
+</Solution>
