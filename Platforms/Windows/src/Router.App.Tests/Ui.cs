@@ -205,4 +205,21 @@ internal static class Ui
     [DllImport("user32.dll", EntryPoint = "PostMessageW")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PostMessage(IntPtr window, int message, nint wParam, nint lParam);
+
+    /// <summary>Every shown label and button caption fits its box: nothing is cut to «…».</summary>
+    public static void AssertTextFits(Control window, string where)
+    {
+        foreach (var label in All(window).OfType<Label>().Where(label => Shown(label) && label.Text.Length > 0 && label is not LinkLabel && !label.AutoSize))
+        {
+            var needed = TextRenderer.MeasureText(label.Text, label.Font, new Size(label.Width, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+            Assert.True(needed.Width <= label.Width && needed.Height <= label.Height, $"«{label.Text}» needs {needed} but has {label.Size} at {where}");
+        }
+
+        // A button cut to «Забы…» was missed in 0.2.11: button captions are measured too.
+        foreach (var button in All(window).OfType<Button>().Where(button => Shown(button) && button.Text.Length > 0))
+        {
+            var needed = TextRenderer.MeasureText(button.Text, button.Font).Width + 12;
+            Assert.True(needed <= button.Width, $"button «{button.Text}» needs {needed} px but has {button.Width} at {where}");
+        }
+    }
 }

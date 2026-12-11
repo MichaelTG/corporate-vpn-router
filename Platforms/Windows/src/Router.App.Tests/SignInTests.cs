@@ -38,6 +38,7 @@ public class SignInTests
                 Assert.Equal(size, window.ClientSize);
                 Assert.Equal(count, All(window).Count());
                 AssertNoOverlap(window, step);
+                AssertTextFits(window, step);
                 Assert.True(All(window).OfType<Button>().Count(button => Shown(button) && button.Text == "Отменить вход") <= 1, "two «Отменить вход» at " + step);
                 foreach (var text in new[] { "Код + пароль", "Ключ доступа в браузере", "Доступы…", "Диагностика…" })
                 {

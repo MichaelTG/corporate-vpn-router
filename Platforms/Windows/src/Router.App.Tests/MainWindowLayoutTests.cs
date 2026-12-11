@@ -299,15 +299,6 @@ public class MainWindowLayoutTests
     // ---- Checks ----
 
     /// <summary>Every shown text fits its box: nothing ends in «…» or is cut by the box.</summary>
-    private static void AssertTextFits(Control window, string where)
-    {
-        foreach (var label in All(window).OfType<Label>().Where(label => Shown(label) && label.Text.Length > 0 && label is not LinkLabel && !label.AutoSize))
-        {
-            var needed = TextRenderer.MeasureText(label.Text, label.Font, new Size(label.Width, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
-            Assert.True(needed.Width <= label.Width && needed.Height <= label.Height, $"«{label.Text}» needs {needed} but has {label.Size} at {where}");
-        }
-    }
-
     private static void AssertNoOverlap(Control parent, string where)
     {
         var shown = parent.Controls.Cast<Control>().Where(Shown).ToList();

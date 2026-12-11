@@ -38,9 +38,9 @@ internal sealed class MainWindow : Form
     private readonly RadioButton codeMethod = new() { Text = "Код + пароль", Bounds = new Rectangle(0, 2, 160, 24) };
     private readonly RadioButton browserMethod = new() { Text = "Ключ доступа в браузере", Bounds = new Rectangle(170, 2, 280, 24) };
     private readonly Panel accountRow = Box(194, 32);
-    private readonly Label account = Fixed(0, 0, 262, 30);
-    private readonly Button edit = Button0("Изменить", 266, 0, 98, 30);
-    private readonly Button forget = Button0("Забыть пароль", 370, 0, 106, 30);
+    private readonly Label account = Fixed(0, 0, 212, 30);
+    private readonly Button edit = Button0("Изменить", 216, 0, 100, 30);
+    private readonly Button forget = Button0("Забыть пароль", 322, 0, 154, 30);
     private readonly Panel loginForm = Box(194, 32);
     private readonly TextBox loginDraft = new() { Bounds = new Rectangle(70, 1, 300, 28), PlaceholderText = "Рабочий логин", Font = new Font("Segoe UI", 11f) };
     private readonly Panel promptBox = Box(232, 206);
