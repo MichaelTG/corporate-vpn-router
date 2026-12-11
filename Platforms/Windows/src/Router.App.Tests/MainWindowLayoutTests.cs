@@ -61,7 +61,7 @@ public class MainWindowLayoutTests
                     }
 
                     AssertNoOverlap(window, where);
-                    AssertTextFits(window, where);
+                    Ui.AssertTextFits(window, where);
                     Assert.True(All(window).OfType<Button>().Count(button => Shown(button) && button.Text == "Отменить вход") <= 1, "two «Отменить вход» at " + where);
                     if (name is "05-code" or "06-password")
                     {
