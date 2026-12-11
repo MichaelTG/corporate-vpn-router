@@ -121,6 +121,8 @@ public sealed class CheckPointInstall
         }
 
         start.Environment["CVR_SIGNED_FILE"] = path;
+        // A PSModulePath inherited from PowerShell 7 hides the built-in Security module of 5.1.
+        start.Environment.Remove("PSModulePath");
         try
         {
             using var process = Process.Start(start);

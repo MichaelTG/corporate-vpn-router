@@ -60,7 +60,9 @@ def signature(path):
     script = ('$s = Get-AuthenticodeSignature -LiteralPath $env:CVR_SIGNED_FILE; '
               '[pscustomobject]@{status = [string]$s.Status; subject = [string]$s.SignerCertificate.Subject} '
               '| ConvertTo-Json -Compress')
-    env = dict(os.environ, CVR_SIGNED_FILE=str(path))
+    # A PSModulePath inherited from PowerShell 7 hides the built-in Security module of 5.1.
+    env = {key: value for key, value in os.environ.items() if key.upper() != 'PSMODULEPATH'}
+    env['CVR_SIGNED_FILE'] = str(path)
     try:
         result = subprocess.run([str(shell), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
                                  '-Command', script], capture_output=True, timeout=30, env=env,
