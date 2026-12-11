@@ -118,3 +118,35 @@ jobs:
         with:
           name: CorporateVPNRouter-windows-x64-setup
           path: dist/CorporateVPNRouter-*-Setup.exe
+
+  walkthrough:
+    needs: [package]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v8
+        with:
+          name: CorporateVPNRouter-windows-x64-setup
+          path: setup
+      - name: Screen of a laptop
+        continue-on-error: true
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "resolution: $_" }
+          [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+      - name: Tools that move the mouse and press keys
+        run: python -m pip install --disable-pip-version-check pywinauto pillow
+      - name: Router as a person uses it
+        run: |
+          $setup = Get-ChildItem setup\CorporateVPNRouter-*-Setup.exe | Select-Object -First 1
+          python -B Tests/Windows/user_walkthrough.py $setup.FullName "${{ runner.temp }}\walkthrough\shots"
+      - name: Pictures of every step
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: user-walkthrough
+          path: ${{ runner.temp }}/walkthrough/shots
+          if-no-files-found: warn
