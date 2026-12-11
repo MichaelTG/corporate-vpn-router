@@ -15,6 +15,7 @@ from pathlib import Path
 
 
 def main():
+    sys.stdout.reconfigure(encoding='utf-8')
     app = Path(sys.argv[1])
     python = app / 'Runtime/python.exe'
     session = app / 'Engine/session.py'

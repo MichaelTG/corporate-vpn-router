@@ -74,16 +74,19 @@ def save(path):
     except (ValueError, KeyError, TypeError) as error:
         raise Conflict('Не сохранено: ' + (str(error) if any('а' <= c <= 'я' for c in str(error).lower()) else 'проверьте формат правил.')) from None
     verify_gateway(cfg)
+    DATA.mkdir(parents=True, exist_ok=True)
     os.chdir(DATA)
     lock = save_lock()
-    data = json.dumps(cfg, ensure_ascii=False, indent=2).encode()
-    current = DATA / WORK
-    if current.exists() and current.read_bytes() != data:
-        put(PREVIOUS, current.read_bytes())
-    put(WORK, data)
-    synchronize(SOCKS_CONTROL)
-    synchronize(HTTP_CONTROL)
-    lock.close()
+    try:
+        data = json.dumps(cfg, ensure_ascii=False, indent=2).encode()
+        current = DATA / WORK
+        if current.exists() and current.read_bytes() != data:
+            put(PREVIOUS, current.read_bytes())
+        put(WORK, data)
+        synchronize(SOCKS_CONTROL)
+        synchronize(HTTP_CONTROL)
+    finally:
+        lock.close()
     return 'Список сохранён. Новые правила применены.'
 
 
@@ -92,6 +95,7 @@ def preview():
     request = json.loads(sys.stdin.read(64 * 1024))
     if not isinstance(request, dict) or not isinstance(request.get('text'), str) or len(request['text'].encode()) > 32768:
         raise ValueError('Вставьте до 64 адресов (32 КБ).')
+    DATA.mkdir(parents=True, exist_ok=True)
     os.chdir(DATA)
     try:
         cfg = validate(json.loads((DATA / WORK).read_bytes()))

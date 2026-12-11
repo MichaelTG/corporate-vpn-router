@@ -21,12 +21,12 @@ class RulesTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.data = Path(self.folder.name)
-        self.cwd = os.getcwd()
+        # Cleanups run last first: leave the folder before Windows is asked to delete it.
+        self.addCleanup(self.folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
         patcher = mock.patch.object(rules_windows, 'DATA', self.data)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.addCleanup(os.chdir, self.cwd)
-        self.addCleanup(self.folder.cleanup)
         (self.data / 'ssl-site.json').write_text(json.dumps({'site': 'vpn.example'}))
 
     def draft(self, profile):
