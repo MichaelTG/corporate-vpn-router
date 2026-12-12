@@ -124,6 +124,10 @@ def _logged_connect(self, address):
     started = time.monotonic()
     try:
         result = _connect(self, address)
+    except BlockingIOError:
+        # A non-blocking connect (asyncio) starts here and finishes later: not a failure.
+        emit('tcp_pending', to=f'{target[0]}:{target[1]}', via=_interface(target[0]))
+        raise
     except OSError as error:
         emit('tcp_error', to=f'{target[0]}:{target[1]}', via=_interface(target[0]),
              ms=(time.monotonic() - started) * 1000, timeout=self.gettimeout(), **_error(error))

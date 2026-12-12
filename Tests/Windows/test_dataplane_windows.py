@@ -138,12 +138,46 @@ class WindowsTunnel(unittest.TestCase):
                                 print('DEAD SOCKET', fd, key.fileobj, key.events, key.data, flush=True)
                     raise
             selector.select = checked_select
+
+            import ctypes
+            ws2 = ctypes.windll.ws2_32
+
+            def alive(fd):
+                value, size = ctypes.c_int(), ctypes.c_int(4)
+                return ws2.getsockopt(fd, 0xffff, 0x1008, ctypes.byref(value), ctypes.byref(size)) == 0
+            devices = []
+            real_init = session.PacketDevice.__init__
+
+            def init(device):
+                real_init(device)
+                devices.append(device)
+                print('device sock', device.sock.fileno(), 'peer', device.channel._peer.fileno(), flush=True)
+
+            def probed(owner, name):
+                real = getattr(owner, name)
+
+                def call(*args, **kwargs):
+                    try:
+                        return real(*args, **kwargs)
+                    finally:
+                        for device in devices:
+                            print('after', name, 'local', device.sock.fileno(), alive(device.sock.fileno()), flush=True)
+                return patch.object(owner, name, call)
+            from contextlib import ExitStack
+            probes = ExitStack()
+            probes.enter_context(patch.object(session.PacketDevice, '__init__', init))
+            import oslayer.windows as windows
+            for owner, name in ((type(session.SYSTEM), 'spawn_worker'), (type(session.SYSTEM), 'lifeline'),
+                                (windows.LoopbackPacketChannel, 'child_end'), (windows.LoopbackPacketChannel, 'release_child_end'),
+                                (windows.SocketLifeline, 'child_end'), (windows.SocketLifeline, 'release_child_end'),
+                                (windows.JobObject, 'assign'), (session, 'trace')):
+                probes.enter_context(probed(owner, name))
             real_dial = loop.sock_connect
 
             async def dial(raw, address):
                 self.assertEqual(address, ('127.0.0.1', 443))
                 return await real_dial(raw, ('127.0.0.1', gateway.port))
-            with patch.object(session, 'RESILIENT', True), patch.object(session, 'status', status), \
+            with probes, patch.object(session, 'RESILIENT', True), patch.object(session, 'status', status), \
                     patch.object(session, 'require_strict', lambda context: None), \
                     patch.object(session, 'tls_name', lambda context, address: None), \
                     patch.object(session.SYSTEM, 'on_stop', lambda _loop, callback: stops.append(callback)), \
