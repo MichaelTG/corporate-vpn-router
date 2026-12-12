@@ -27,6 +27,14 @@ blocked suspended otp passcode pin sms radius indeed factor first second next ag
 attempts attempt reset change new must enter unknown missing authenticate authenticated or
 """.split())
 
+# The IPsec bridge's own error words (IKE, ESP, packet socket, Office Mode), so the
+# Windows engine.log says at which step the bridge stopped.
+IPSEC_WORDS = AUTHENTICATION_WORDS | frozenset("""
+ike ikev1 isakmp esp phase sa proposal nat natt udp tcp tcpt packet packets socket loopback
+dns corporate handshake signature chain verification verify response payload unexpected
+received decrypt encrypt notify notification input output oversized parent probe keepalive
+dead peer lifeline taken be address identity pinned ccc rekey expired lost reply message
+""".split())
 
 def diagnostic_words(value, allowed=DISCONNECT_WORDS):
     if not isinstance(value, str):

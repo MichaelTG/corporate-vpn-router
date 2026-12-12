@@ -830,6 +830,24 @@ def gateway_wants_ipsec():
         problem('Router sent answers although the gateway accepts only IPsec')
 
 
+def sign_in_over_ipsec():
+    """The gateway accepts only IPsec and the module is installed: the same questions, then the tunnel."""
+    use_fake_engine('ipsec_signin')
+    click(MAIN, 'Подключить')
+    if until(lambda: has_text(MAIN, 'Шлюз IPsec проверен'), 'the IPsec gateway check', 30):
+        shot('ipsec-gateway-verified')
+        check_main('IPsec gateway verified')
+    code_then()
+    if connected('ipsec'):
+        got = replies()
+        note(f'the gateway got {len(got)} answers over IPsec')
+        if got != ['ivanov', '123456', 'Pa ss"1']:
+            problem('over IPsec the gateway did not get exactly what was typed and saved: '
+                    + json.dumps(['*' if i else v for i, v in enumerate(got)], ensure_ascii=False))
+    browser_through_tunnel('ipsec')
+    disconnect('ipsec')
+
+
 def sign_in_saved_password():
     """The password saved last time answers the gateway; only the code is typed."""
     use_fake_engine('signin')
@@ -1265,7 +1283,7 @@ def main():
     rules = write_rules(downloads / 'Router-мой-набор.json')
     steps = [install, first_window, sign_in_methods, access_by_hand, lambda: access_import(rules),
              access_save_and_reopen, diagnostics, real_engine, silent_gateway, sign_in,
-             gateway_refuses, gateway_wants_ipsec, sign_in_saved_password, change_login, tray, reinstall_over_connected, forget_password,
+             gateway_refuses, gateway_wants_ipsec, sign_in_saved_password, sign_in_over_ipsec, change_login, tray, reinstall_over_connected, forget_password,
              uninstall_from_tray, previous_version_connected, update_over_previous, uninstall_while_running]
     for step in steps:
         name = getattr(step, '__name__', 'step')

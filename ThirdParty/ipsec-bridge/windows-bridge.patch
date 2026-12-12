@@ -1,7 +1,7 @@
 diff -ru a/crates/snxcore/src/platform/windows.rs b/crates/snxcore/src/platform/windows.rs
 --- a/crates/snxcore/src/platform/windows.rs	2026-12-12 18:47:56
-+++ b/crates/snxcore/src/platform/windows.rs	2026-12-12 18:47:56
-@@ -252,3 +252,20 @@
++++ b/crates/snxcore/src/platform/windows.rs	2026-12-12 19:09:39
+@@ -252,3 +252,36 @@
          PathBuf::from(std::env::var("PROGRAMDATA").unwrap_or_else(|_| "C:\\ProgramData".to_owned())).join("snx-rs")
      }
  }
@@ -22,14 +22,34 @@ diff -ru a/crates/snxcore/src/platform/windows.rs b/crates/snxcore/src/platform/
 +    sock.set_nonblocking(true)?;
 +    Ok(UdpSocket::from_std(sock)?)
 +}
++
++// Router's lifeline: one end of a loopback socket pair it never writes to. Its close
++// (or Router's exit) asks the bridge to sign out and stop.
++pub(crate) fn bridge_lifeline() -> anyhow::Result<std::net::TcpStream> {
++    use std::{
++        os::windows::io::FromRawSocket,
++        sync::atomic::{AtomicBool, Ordering},
++    };
++    static TAKEN: AtomicBool = AtomicBool::new(false);
++    anyhow::ensure!(!TAKEN.swap(true, Ordering::SeqCst), "Lifeline already taken");
++    let raw: u64 = std::env::var("CVR_LIFELINE")?.parse()?;
++    let sock = unsafe { std::net::TcpStream::from_raw_socket(raw) };
++    anyhow::ensure!(sock.peer_addr()?.ip().is_loopback(), "Lifeline must be connected to loopback");
++    sock.set_nonblocking(true)?;
++    Ok(sock)
++}
 diff -ru a/crates/snxcore/src/platform.rs b/crates/snxcore/src/platform.rs
 --- a/crates/snxcore/src/platform.rs	2026-12-12 18:47:56
-+++ b/crates/snxcore/src/platform.rs	2026-12-12 18:47:56
-@@ -337,3 +337,7 @@
++++ b/crates/snxcore/src/platform.rs	2026-12-12 19:09:39
+@@ -337,3 +337,11 @@
  pub fn bridge_parent_id() -> u32 {
      macos::bridge_parent_id()
  }
 +#[cfg(target_os = "windows")]
 +pub(crate) fn bridge_packet_socket() -> anyhow::Result<tokio::net::UdpSocket> {
 +    windows::bridge_packet_socket()
++}
++#[cfg(target_os = "windows")]
++pub fn bridge_lifeline() -> anyhow::Result<std::net::TcpStream> {
++    windows::bridge_lifeline()
 +}

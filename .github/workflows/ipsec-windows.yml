@@ -1,15 +1,8 @@
 name: IPsec bridge for Windows
 
 on:
-  push:
-    branches: [tmp/windows-0.2.2-check]
-    paths:
-      - 'ThirdParty/ipsec-bridge/**'
-      - 'scripts/assemble-ipsec-source.py'
-      - 'Backend/ipsec_session.py'
-      - 'Tests/Windows/test_ipsec_windows.py'
-      - '.github/workflows/ipsec-windows.yml'
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

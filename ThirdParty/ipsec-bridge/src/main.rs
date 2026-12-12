@@ -273,16 +273,9 @@ fn wait_for_stop() -> impl std::future::Future<Output = ()> + Send + 'static {
 }
 #[cfg(windows)]
 fn wait_for_stop() -> impl std::future::Future<Output = ()> + Send + 'static {
-    use std::os::windows::io::FromRawSocket;
     use tokio::io::AsyncReadExt;
     // Router passes one end of a connected socket pair; it never writes to it.
-    let Some(raw) = std::env::var("CVR_LIFELINE").ok().and_then(|value| value.parse::<u64>().ok()) else {
-        std::process::exit(2)
-    };
-    let lifeline = unsafe { std::net::TcpStream::from_raw_socket(raw) };
-    if lifeline.peer_addr().map(|peer| !peer.ip().is_loopback()).unwrap_or(true) || lifeline.set_nonblocking(true).is_err() {
-        std::process::exit(2);
-    }
+    let Ok(lifeline) = snxcore::platform::bridge_lifeline() else { std::process::exit(2) };
     let Ok(mut lifeline) = tokio::net::TcpStream::from_std(lifeline) else { std::process::exit(2) };
     async move {
         let mut byte = [0u8; 1];

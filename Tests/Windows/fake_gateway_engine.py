@@ -10,6 +10,7 @@ was typed. fake-mode.txt beside it picks the scenario:
   silent   the gateway check starts and the gateway never answers
   rejected login and code, then the gateway refuses them with its own reason
   ipsec    the gateway answers the transport check with 205: only IPsec, before any question
+  ipsec_signin  205 with the IPsec module present: IPsec stages, the same questions, a working tunnel
 
 The working tunnel is a real SOCKS5 server on 127.0.0.1:1090 with the worker's control
 endpoint, as the real engine has, so Router's browser routing (http_router.py) carries
@@ -178,8 +179,21 @@ def main():
         time.sleep(1)
         say({'stage': 'failed', 'code': 'IPSEC_REQUIRED', 'failed_phase': 'transport_preflight'})
         return 1
-    say({'request': 'username', 'prompt': 'Логин', 'site': 'vpn.corp.example', 'pin': 'ab', 'realm': 'otp', 'transport': 'ssl'})
+    transport = 'ssl'
+    if mode == 'ipsec_signin':
+        # The order the engine uses when the gateway answers 205 and cvr-ipsec.exe is present.
+        transport = 'ipsec'
+        say({'stage': 'transport_preflight'})
+        time.sleep(1)
+        say({'stage': 'official_handoff'})
+        say({'stage': 'gateway_verified'})
+    say({'request': 'username', 'prompt': 'Логин', 'site': 'vpn.corp.example', 'pin': 'ab', 'realm': 'otp', 'transport': transport})
     answer()
+    if transport == 'ipsec':
+        say({'stage': 'ipsec_negotiating'})
+        time.sleep(1.5)
+        say({'stage': 'ipsec_gateway_verified'})
+        time.sleep(2)
     time.sleep(1)
     say({'request': 'secret', 'prompt': 'Введите код из SMS', 'factor': 'otp'})
     answer()

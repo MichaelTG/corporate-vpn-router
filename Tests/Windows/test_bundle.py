@@ -19,7 +19,8 @@ def main():
     app = Path(sys.argv[1])
     python = app / 'Runtime/python.exe'
     session = app / 'Engine/session.py'
-    for path in (app / 'Router.exe', python, session, app / 'Engine/ocproxy.exe', app / 'Engine/cpyvpn/client.py',
+    for path in (app / 'Router.exe', python, session, app / 'Engine/ocproxy.exe', app / 'Engine/cvr-ipsec.exe', app / 'Licenses/IPsec-AGPL-3.txt',
+                 app / 'Licenses/IPsec-Windows-source/windows-bridge.patch', app / 'Engine/cpyvpn/client.py',
                  app / 'Engine/rules_windows.py', app / 'Engine/http_router.py', app / 'Engine/Selective/analyze.py'):
         assert path.is_file(), path
 

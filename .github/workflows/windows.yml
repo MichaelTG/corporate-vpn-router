@@ -2,9 +2,9 @@ name: Windows
 
 on:
   push:
-    paths: ['Backend/**', 'Tests/OSLayer/**', 'Platforms/Windows/**', 'ThirdParty/ocproxy*', 'ThirdParty/libevent*', 'scripts/build-ocproxy-windows.py', 'scripts/package-windows.py', 'Tests/Windows/**', '.github/workflows/windows.yml']
+    paths: ['Backend/**', 'Tests/OSLayer/**', 'Platforms/Windows/**', 'ThirdParty/ocproxy*', 'ThirdParty/libevent*', 'scripts/build-ocproxy-windows.py', 'scripts/package-windows.py', 'ThirdParty/ipsec-bridge/**', 'scripts/assemble-ipsec-source.py', '.github/workflows/ipsec-windows.yml', 'Tests/Windows/**', '.github/workflows/windows.yml']
   pull_request:
-    paths: ['Backend/**', 'Tests/OSLayer/**', 'Platforms/Windows/**', 'ThirdParty/ocproxy*', 'ThirdParty/libevent*', 'scripts/build-ocproxy-windows.py', 'scripts/package-windows.py', 'Tests/Windows/**', '.github/workflows/windows.yml']
+    paths: ['Backend/**', 'Tests/OSLayer/**', 'Platforms/Windows/**', 'ThirdParty/ocproxy*', 'ThirdParty/libevent*', 'scripts/build-ocproxy-windows.py', 'scripts/package-windows.py', 'ThirdParty/ipsec-bridge/**', 'scripts/assemble-ipsec-source.py', '.github/workflows/ipsec-windows.yml', 'Tests/Windows/**', '.github/workflows/windows.yml']
   workflow_dispatch:
 
 jobs:
@@ -82,8 +82,11 @@ jobs:
           path: ${{ runner.temp }}/window-shots
           if-no-files-found: warn
 
+  ipsec:
+    uses: ./.github/workflows/ipsec-windows.yml
+
   package:
-    needs: [ocproxy, tray]
+    needs: [ocproxy, tray, ipsec]
     runs-on: windows-latest
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -100,11 +103,15 @@ jobs:
         with:
           name: ocproxy-windows-x64
           path: native
+      - uses: actions/download-artifact@v8
+        with:
+          name: cvr-ipsec-windows-x64
+          path: native
       - name: Inno Setup
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
       - name: Build app and installer
-        run: python -B scripts/package-windows.py native\ocproxy.exe dist --installer
+        run: python -B scripts/package-windows.py native\ocproxy.exe dist --installer --ipsec native\cvr-ipsec.exe
       - name: Packaged app works
         run: python -B Tests/Windows/test_bundle.py "dist\Corporate VPN Router"
       - name: Install, run and uninstall for this user

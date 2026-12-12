@@ -19,7 +19,7 @@ import time
 
 from trust import Refused
 from tls_policy import close_control, require_strict, tls_name
-from gateway_disconnect import disconnect_details, diagnostic_words
+from gateway_disconnect import disconnect_details, diagnostic_words, DISCONNECT_WORDS, IPSEC_WORDS
 
 ROOT = Path(__file__).resolve().parent
 BINARY = ROOT / ('cvr-ipsec' + ('.exe' if os.name == 'nt' else ''))
@@ -307,7 +307,8 @@ def run_ipsec(address, snapshot, username, realm, utils, cfg, adapter, request, 
                             elif stage == 'failed':
                                 if verified and not authenticated and msg.get('detail') == 'Authentication failed':
                                     raise Refused('AUTHENTICATION_REJECTED')
-                                status('ipsec_error', server_words=diagnostic_words(msg.get('detail')))
+                                status('ipsec_error', server_words=diagnostic_words(
+                                    msg.get('detail'), IPSEC_WORDS if windows else DISCONNECT_WORDS))
                                 raise Refused('IPSEC_FAILED')
                             elif stage == 'disconnected':
                                 raise Refused('IPSEC_TRANSPORT_LOST')

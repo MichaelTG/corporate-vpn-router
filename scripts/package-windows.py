@@ -2,10 +2,10 @@
 
 Layout next to Router.exe (see Platforms/Windows/src/Router.Windows/EngineLayout.cs):
   Runtime/python.exe   pinned python-build-standalone CPython
-  Engine/              Backend, cpyvpn and ocproxy.exe
+  Engine/              Backend, cpyvpn, ocproxy.exe and cvr-ipsec.exe
   Licenses/
 
-Usage: python package-windows.py OCPROXY_EXE OUT_DIR [--installer]
+Usage: python package-windows.py OCPROXY_EXE OUT_DIR [--installer] [--ipsec CVR_IPSEC_EXE]
 """
 import hashlib
 import json
@@ -89,6 +89,31 @@ def engine(dest, ocproxy):
          'discoveryBudgetSeconds': 12, 'requestReplay': False}), encoding='utf-8')
 
 
+def ipsec(dest, bridge, licenses):
+    """The IPsec bridge, as in the macOS release, with its AGPL notices and the Windows
+    changes to its source next to it (the rest is the published 0.3.19 source archive)."""
+    shutil.copy2(bridge, dest / 'cvr-ipsec.exe')
+    bridge_src = TP / 'ipsec-bridge'
+    shutil.copy2(bridge_src / 'COPYING', licenses / 'IPsec-AGPL-3.txt')
+    shutil.copy2(bridge_src / 'NOTICE.txt', licenses / 'IPsec-NOTICE.txt')
+    shutil.copytree(bridge_src / 'dependency-licenses', licenses / 'IPsec-dependencies')
+    windows = licenses / 'IPsec-Windows-source'
+    (windows / 'src').mkdir(parents=True)
+    for name in ('Cargo.toml', 'tun.rs', 'windows-bridge.patch'):
+        shutil.copy2(bridge_src / name, windows / name)
+    for source in (bridge_src / 'src').glob('*.rs'):
+        shutil.copy2(source, windows / 'src' / source.name)
+    shutil.copy2(ROOT / 'scripts/assemble-ipsec-source.py', windows / 'assemble-ipsec-source.py')
+    (windows / 'README.txt').write_text(
+        'cvr-ipsec.exe for Windows is built from the source archive named in IPsec-NOTICE.txt\n'
+        'with the files in this folder laid over it by assemble-ipsec-source.py:\n'
+        '  python assemble-ipsec-source.py <source archive> <folder>\n'
+        '  cargo build --offline --locked --release -p cvr-ipsec --target x86_64-pc-windows-msvc\n'
+        'Windows changes: the packet socket and the stop signal come from socket handles that\n'
+        'Router passes; the tun crate build script does not copy wintun.dll, which is never used.\n'
+        'The Python bridge controller is readable source in Engine\\ipsec_session.py.\n', encoding='utf-8')
+
+
 def installer(stage, out):
     compiler = shutil.which('iscc') or next((str(p) for p in (
         Path(os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)')) / 'Inno Setup 6/ISCC.exe',
@@ -99,11 +124,23 @@ def installer(stage, out):
 
 
 def main():
-    if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] != '--installer'):
+    args = sys.argv[1:]
+    bridge = None
+    if '--ipsec' in args:
+        at = args.index('--ipsec')
+        if at + 1 >= len(args):
+            raise SystemExit(__doc__)
+        bridge = Path(args.pop(at + 1)).resolve()
+        args.pop(at)
+    with_installer = '--installer' in args
+    if with_installer:
+        args.remove('--installer')
+    if len(args) != 2:
         raise SystemExit(__doc__)
-    ocproxy, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
-    if ocproxy.read_bytes()[:2] != b'MZ':
-        raise SystemExit('OCPROXY_EXE is not a Windows executable')
+    ocproxy, out = Path(args[0]).resolve(), Path(args[1]).resolve()
+    for exe, name in ((ocproxy, 'OCPROXY_EXE'), (bridge, 'CVR_IPSEC_EXE')):
+        if exe is not None and exe.read_bytes()[:2] != b'MZ':
+            raise SystemExit(name + ' is not a Windows executable')
     stage = out / 'Corporate VPN Router'
     if stage.exists():
         shutil.rmtree(stage)
@@ -111,7 +148,9 @@ def main():
     engine(stage / 'Engine', ocproxy)
     runtime(stage / 'Runtime')
     shutil.copytree(TP / 'licenses', stage / 'Licenses')
-    if len(sys.argv) == 4:
+    if bridge is not None:
+        ipsec(stage / 'Engine', bridge, stage / 'Licenses')
+    if with_installer:
         installer(stage, out)
     print(stage)
 

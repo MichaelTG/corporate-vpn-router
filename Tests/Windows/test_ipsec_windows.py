@@ -55,6 +55,7 @@ Path(sys.argv[1]).write_text('stopped by lifeline')
 '''
 
 
+@unittest.skipUnless(os.name == 'nt', 'the Windows start path: inherited handles and a Job Object')
 class WindowsBridge(unittest.TestCase):
     def test_relay_and_lifeline_stop(self):
         with tempfile.TemporaryDirectory() as folder:
