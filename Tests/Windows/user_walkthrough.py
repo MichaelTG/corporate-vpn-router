@@ -881,7 +881,9 @@ def tray_menu(*path, picture=None):
             problem(f'the tray menu has no «{name}»')
             press('{ESC}{ESC}')
             return False
-        item.click_input()
+        # The icon's tooltip can lie over the right part of the menu: click near the left edge.
+        box = item.rectangle()
+        item.click_input(coords=(24, box.height() // 2))
         note('tray menu: «' + name + '»')
         time.sleep(1.2)
     return True
@@ -1000,7 +1002,8 @@ def uninstall_dialogs(label, timeout=90):
             if not title.startswith(('Деинсталляция', 'Удаление')):
                 continue
             for button in top.descendants(control_type='Button'):
-                if button.window_text() in ('Да', 'ОК', 'OK') and shown(button):
+                # Windows names these buttons in its own language: «Да» or «Yes».
+                if button.window_text() in ('Да', 'Yes', 'ОК', 'OK') and shown(button):
                     shot(f'{label}-{len(answered) + 1}')
                     button.click_input()
                     answered.add(button.window_text())
