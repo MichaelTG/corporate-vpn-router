@@ -67,7 +67,7 @@ internal sealed class TrayApplication : ApplicationContext
         diagnose.DropDownItems.AddRange(
         [
             new ToolStripMenuItem("Окно диагностики…", null, (_, _) => ShowDiagnostics()),
-            new ToolStripMenuItem("Сохранить журналы", null, (_, _) => OpenLog()),
+            new ToolStripMenuItem("Сохранить и открыть логи…", null, async (_, _) => await SaveLogsAsync().ConfigureAwait(true)),
         ]);
         var maintenance = new ToolStripMenuItem("Обслуживание");
         maintenance.DropDownItems.AddRange(
@@ -228,16 +228,11 @@ internal sealed class TrayApplication : ApplicationContext
         }
     }
 
-    private void OpenLog()
+    /// <summary>The tray's «Сохранить и открыть логи…»: the diagnostics window, then its save dialog.</summary>
+    private async Task SaveLogsAsync()
     {
-        try
-        {
-            Explorer.Select(LogBundle.Create(services.Log.Path));
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            services.Log.Write("router", "logs not saved: " + error.GetType().Name);
-        }
+        ShowDiagnostics();
+        await diagnostics!.SaveLogsAsync().ConfigureAwait(true);
     }
 
     private void WriteStatus() =>

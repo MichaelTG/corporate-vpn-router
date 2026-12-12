@@ -15,15 +15,21 @@ public sealed class CheckPointReport(EngineLayout layout)
     public string Script => Path.Combine(layout.EngineDirectory, "checkpoint_windows_diagnostic.py");
 
     /// <summary>Writes the report to the desktop and returns its path, or null if it could not run.</summary>
-    public async Task<string?> CreateAsync(CancellationToken cancellationToken)
+    public Task<string?> CreateAsync(CancellationToken cancellationToken)
     {
+        var name = string.Create(CultureInfo.InvariantCulture, $"Router-CheckPoint-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+        return WriteAsync(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), name), cancellationToken);
+    }
+
+    /// <summary>Writes the report to <paramref name="report"/>; its path, or null if it could not run.</summary>
+    public async Task<string?> WriteAsync(string report, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(report);
         if (!File.Exists(layout.Python) || !File.Exists(Script))
         {
             return null;
         }
 
-        var name = string.Create(CultureInfo.InvariantCulture, $"Router-CheckPoint-{DateTime.Now:yyyyMMdd-HHmmss}.json");
-        var report = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), name);
         var info = new ProcessStartInfo(layout.Python)
         {
             UseShellExecute = false,

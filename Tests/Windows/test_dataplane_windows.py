@@ -54,9 +54,11 @@ class Gateway(threading.Thread):
         buffer = b''
         last_keepalive = 0
         keepalive = self.utils.as_bytes(self.cfg.CPRR({'keepalive': {'id': 0}}).serialize())
+        replied = False
         try:
             while not self.done.is_set():
-                if time.monotonic() - last_keepalive > 1:
+                # As a real gateway: keepalives only after the hello reply.
+                if replied and time.monotonic() - last_keepalive > 1:
                     conn.sendall(self.frame(1, keepalive))
                     last_keepalive = time.monotonic()
                 try:
@@ -79,6 +81,7 @@ class Gateway(threading.Thread):
                     if root == 'client_hello':
                         reply = self.utils.as_bytes(self.cfg.CPRR(HELLO_REPLY).serialize())
                         conn.sendall(self.frame(1, reply))
+                        replied = True
         except OSError:
             return
         finally:

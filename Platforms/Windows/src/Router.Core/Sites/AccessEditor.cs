@@ -425,6 +425,12 @@ public sealed class AccessEditor
             return Unreadable;
         }
 
+        // Notepad and some mail clients save UTF-8 with a byte order mark; the JSON is the same.
+        if (data.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
+        {
+            data = data[3..];
+        }
+
         try
         {
             if (JsonNode.Parse(data) is not JsonObject root)

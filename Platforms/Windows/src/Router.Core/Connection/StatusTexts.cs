@@ -44,7 +44,7 @@ public static class StatusTexts
     {
         var minutes = Math.Max(1, (int)Math.Round(limit.TotalMinutes));
         var where = string.IsNullOrWhiteSpace(step) ? string.Empty : " Шаг: «" + step.Trim().TrimEnd('…', '.') + "».";
-        return $"Подключение остановлено: {minutes} мин. без ответа от шлюза или Check Point.{where} Нажмите «Подключить» ещё раз. Если повторится, пришлите журналы (Диагностика → Сохранить журналы).";
+        return $"Подключение остановлено: {minutes} мин. без ответа от шлюза или Check Point.{where} Нажмите «Подключить» ещё раз. Если повторится, пришлите журналы (Диагностика → «Сохранить и открыть логи…»).";
     }
 
     public static readonly FrozenDictionary<string, string> StageNotes = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -93,10 +93,10 @@ public static class StatusTexts
         ["SITE_ADDRESS_MISMATCH"] = "Адрес шлюза из Check Point отсутствует в ответе DNS. Проверьте выбранный сайт и его адрес в штатном клиенте.",
         ["APPROVED_GATEWAY_MISMATCH"] = "Шлюз или его сертификат отличается от заранее проверенной конфигурации. Вход заблокирован; подтвердите изменение у владельца конфигурации.",
         ["APPROVED_GATEWAY_INVALID"] = "Проверенная конфигурация шлюза повреждена. Вход заблокирован; переустановите Router.",
-        ["OFFICIAL_INFO_TIMEOUT"] = "Служба Check Point не ответила за отведённое время. Проверьте клиент Check Point: «Проверить Check Point…» в меню Router.",
+        ["OFFICIAL_INFO_TIMEOUT"] = "Служба Check Point не ответила за отведённое время. Сохраните отчёт: Диагностика → «Сохранить и открыть логи…»; в нём есть проверка клиента Check Point.",
         ["OFFICIAL_INFO_FAILED"] = "Check Point не вернул состояние рабочего подключения. Проверьте готовность штатного клиента и повторите вход.",
         ["OFFICIAL_SITE_MISSING"] = "Check Point не сообщил рабочее подключение. Проверьте его настройку в штатном клиенте.",
-        ["OFFICIAL_SITE_FORMAT_UNSUPPORTED"] = "Router не смог однозначно определить сайт и IPv4-шлюз из профиля Check Point. Штатный VPN можно оставить включённым. Сохраните отчёт: «Проверить Check Point…» в меню Router, и передайте файл целиком.",
+        ["OFFICIAL_SITE_FORMAT_UNSUPPORTED"] = "Router не смог однозначно определить сайт и IPv4-шлюз из профиля Check Point. Штатный VPN можно оставить включённым. Сохраните отчёт: Диагностика → «Сохранить и открыть логи…», и передайте файл целиком.",
         ["OFFICIAL_SITE_AMBIGUOUS"] = "В Check Point несколько сайтов. Для первого входа нужен выбор сайта и его подтверждённая привязка. Подключитесь один раз в Check Point к своему сайту.",
         ["SELECTED_SITE_MISSING"] = "Выбранный сайт отсутствует в настройках Check Point. Повторите подключение и выберите настроенный адрес из инструкции ИТ.",
         ["INVALID_SITE_SELECTION"] = "Не удалось прочитать выбор сайта. Повторите подключение и выберите сайт заново.",
@@ -114,7 +114,7 @@ public static class StatusTexts
         ["ConnectionRefusedError"] = "Шлюз недоступен. Возможности входа не проверены.",
         ["SSL_SESSION_REFUSED"] = "После авторизации шлюз закрыл SSL-сеанс до готовности SOCKS.",
         ["SSL_HELLO_TIMEOUT"] = "Шлюз не подтвердил готовность SSL-туннеля.",
-        ["IPSEC_FAILED"] = "Не удалось установить IPsec-туннель. Причина записана в журнал: Диагностика → Сохранить журналы.",
+        ["IPSEC_FAILED"] = "Не удалось установить IPsec-туннель. Причина записана в журнал: Диагностика → «Сохранить и открыть логи…».",
         ["IPSEC_TRANSPORT_LOST"] = "Соединение IPsec закрылось.",
         ["IPSEC_START_TIMEOUT"] = "Шлюз не подтвердил готовность IPsec вовремя.",
         ["IPSEC_CONTROL_INVALID"] = "IPsec вернул неподтверждённые данные. Подключение остановлено.",

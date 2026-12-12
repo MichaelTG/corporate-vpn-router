@@ -32,4 +32,24 @@ public static class WindowsPaths
 
     /// <summary>The state of the last session for diagnostics, ssl-status.json on macOS.</summary>
     public static string Status => Path.Combine(DataDirectory, "ssl-status.json");
+
+    /// <summary>
+    /// The user's «Загрузки» as Explorer shows it. It may be moved (to OneDrive, another drive),
+    /// so it is read from the shell folders, not assumed to be %USERPROFILE%\Downloads.
+    /// </summary>
+    public static string Downloads
+    {
+        get
+        {
+            const string Key = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
+            if (Microsoft.Win32.Registry.GetValue(Key, "{374DE290-123F-4565-9164-39C4925E467B}", null) is string value
+                && Environment.ExpandEnvironmentVariables(value) is { Length: > 0 } folder && Directory.Exists(folder))
+            {
+                return folder;
+            }
+
+            var standard = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            return Directory.Exists(standard) ? standard : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        }
+    }
 }

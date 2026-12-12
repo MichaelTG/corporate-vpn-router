@@ -666,11 +666,7 @@ internal sealed class AccessWindow : Form
     // ---- File menu ----
 
     /// <summary>Rule files usually come by mail or chat and land in «Загрузки»; the dialog starts there, not in Router's own folder.</summary>
-    private static string Downloads()
-    {
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-        return Directory.Exists(folder) ? folder : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-    }
+    private static string Downloads() => WindowsPaths.Downloads;
 
     private void Import()
     {
@@ -767,7 +763,7 @@ internal sealed class AccessWindow : Form
         result.Output.Length > 0 ? result.Output
         : result.TimedOut ? "Не сохранено: Check Point не ответил за 2 минуты. Повторите сохранение."
         : result.Code == -1 && result.Error.Length == 0 ? "Не сохранено: движок Router не запустился. Переустановите Router."
-        : "Не сохранено: ошибка движка. Подробности в журнале (Диагностика → Сохранить журналы).";
+        : "Не сохранено: ошибка движка. Подробности в журнале (Диагностика → «Сохранить и открыть логи…»).";
 
     private async Task SaveAsync()
     {

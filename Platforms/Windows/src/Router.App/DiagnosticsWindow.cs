@@ -1,4 +1,6 @@
+using System.Collections.Specialized;
 using System.Globalization;
+using System.Text;
 using System.Text.Json.Nodes;
 using Router.Core.Connection;
 using Router.Core.Diagnostics;
@@ -9,7 +11,9 @@ namespace Router.App;
 
 /// <summary>
 /// «Проверки текущего сеанса», as the macOS diagnostics window: one row per check,
-/// «Проверить HTTPS» through the tunnel, and on Windows the Check Point report and the log.
+/// «Проверить HTTPS» through the tunnel and «Сохранить и открыть логи…», the version beside them.
+/// The DNS repair of macOS has no counterpart: on Windows Router does not change the system DNS,
+/// work names are resolved inside the tunnel.
 /// </summary>
 internal sealed class DiagnosticsWindow : Form
 {
@@ -17,7 +21,8 @@ internal sealed class DiagnosticsWindow : Form
     private readonly TrayServices services;
     private readonly Dictionary<string, (Panel Dot, Label Text, Label Time)> rows = [];
     private readonly Button probe = new() { Text = "Проверить HTTPS", AutoSize = true, MinimumSize = new Size(140, 32) };
-    private readonly Button report = new() { Text = "Проверить Check Point…", AutoSize = true, MinimumSize = new Size(170, 32) };
+    private const string SaveLogsTitle = "Сохранить и открыть логи…";
+    private readonly Button logs = new() { Text = SaveLogsTitle, AutoSize = true, MinimumSize = new Size(200, 32) };
     private readonly Label status = new() { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(0, 10, 0, 0) };
     private int probing;
 
@@ -61,15 +66,13 @@ internal sealed class DiagnosticsWindow : Form
         }
 
         probe.Click += async (_, _) => await ProbeAsync().ConfigureAwait(true);
-        report.Click += async (_, _) => await ReportAsync().ConfigureAwait(true);
-        var log = new Button { Text = "Сохранить журналы", AutoSize = true, MinimumSize = new Size(140, 32) };
-        log.Click += (_, _) => OpenLog();
+        logs.Click += async (_, _) => await SaveLogsAsync().ConfigureAwait(true);
+        var version = new Label { Text = "Версия " + Application.ProductVersion.Split('+')[0], AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(8, 9, 0, 0) };
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 14, 0, 0) };
-        actions.Controls.AddRange([probe, report, log]);
-        var version = new Label { Text = "Версия " + Application.ProductVersion.Split('+')[0], AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(0, 12, 0, 0) };
+        actions.Controls.AddRange([probe, logs, version]);
 
         var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(20) };
-        layout.Controls.AddRange([heading, table, actions, status, version]);
+        layout.Controls.AddRange([heading, table, actions, status]);
         Controls.Add(layout);
         FixSize(layout, 120);
         // Messages appear after the window is sized: they wrap inside it instead of running past its edge.
@@ -240,79 +243,210 @@ internal sealed class DiagnosticsWindow : Form
         }
     }
 
-    private async Task ReportAsync()
+    /// <summary>
+    /// «Сохранить и открыть логи…», as on macOS: one text report saved where the user picks
+    /// (Downloads by default), opened, and put on the clipboard as a file for Ctrl+V.
+    /// </summary>
+    public async Task SaveLogsAsync()
     {
-        report.Enabled = false;
-        status.Text = "Проверяем клиент Check Point. Это займёт до минуты.";
-        try
+        if (!logs.Enabled)
         {
-            var file = await services.Report.CreateAsync(CancellationToken.None).ConfigureAwait(true);
-            if (file is null)
+            return;
+        }
+
+        string target;
+        using (var dialog = new SaveFileDialog
+        {
+            Title = "Сохранить журналы Router",
+            FileName = SupportReport.DefaultName(),
+            Filter = "Текст (*.txt)|*.txt",
+            InitialDirectory = WindowsPaths.Downloads,
+            OverwritePrompt = true,
+        })
+        {
+            if (dialog.ShowDialog(this) != DialogResult.OK)
             {
-                status.Text = "Проверку выполнить не удалось. Подробности в журнале.";
-                services.Log.Write("checkpoint", "report failed");
                 return;
             }
 
-            services.Log.Write("checkpoint", "report saved");
-            status.Text = "Отчёт сохранён на рабочем столе: " + Path.GetFileName(file) + ". В нём нет имён сайтов, адресов и логинов.";
-            Explorer.Select(file);
+            target = dialog.FileName;
         }
-        finally
-        {
-            report.Enabled = true;
-        }
-    }
 
-    private void OpenLog()
-    {
+        logs.Enabled = false;
+        logs.Text = "Собираю логи…";
+        status.Text = string.Empty;
         try
         {
-            var file = LogBundle.Create(services.Log.Path);
-            status.Text = "Журналы сохранены в «Загрузки»: " + Path.GetFileName(file);
-            Explorer.Select(file);
+            await SupportReport.WriteAsync(target, services.Log.Path, services.Report).ConfigureAwait(true);
+            services.Log.Write("router", "report saved");
+            status.Text = CopyFile(target)
+                ? "Отчёт сохранён: " + target + ". Файл в буфере — можно вставить через Ctrl+V."
+                : "Отчёт сохранён: " + target + ". Скопировать файл в буфер не удалось.";
+            Open(target);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            status.Text = "Журналы сохранить не удалось: " + error.Message;
+            services.Log.Write("router", "report not saved: " + error.GetType().Name);
+            MessageBox.Show(this, "Сбор или запись отчёта завершились с ошибкой: " + error.Message + "\n\nПопробуйте сохранить в другую папку.",
+                "Не удалось сохранить отчёт", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            logs.Text = SaveLogsTitle;
+            logs.Enabled = true;
+        }
+    }
+
+    private static bool CopyFile(string path)
+    {
+        try
+        {
+            Clipboard.SetFileDropList(new StringCollection { path });
+            return true;
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            return false;
+        }
+    }
+
+    private static void Open(string path)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            Explorer.Select(path);
         }
     }
 }
 
 /// <summary>
-/// router.log (the window), engine.log (network, gateway, checks) and the last session state in
-/// one archive in Downloads: what to send when a connection fails. Neither log holds typed logins,
-/// codes or passwords.
+/// The report «Сохранить и открыть логи…» writes, as support_report.py on macOS: one text file with
+/// the last failure first, the session state, the Check Point client, engine.log (network, gateway
+/// replies, stages) and router.log (the window). Neither log holds typed logins, codes or passwords.
 /// </summary>
-internal static class LogBundle
+internal static class SupportReport
 {
-    public static string Create(string log)
-    {
-        var data = Path.GetDirectoryName(log)!;
-        var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-        Directory.CreateDirectory(downloads);
-        // One archive, replaced on each save: Downloads does not fill up with copies.
-        var target = Path.Combine(downloads, "Router-журналы.zip");
-        File.Delete(target);
-        using var zip = System.IO.Compression.ZipFile.Open(target, System.IO.Compression.ZipArchiveMode.Create);
-        void Add(string file, string name)
-        {
-            if (!File.Exists(file))
-            {
-                return;
-            }
+    public static string DefaultName() =>
+        "Router-Logs-" + DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH-mm-ss'Z'", CultureInfo.InvariantCulture) + ".txt";
 
-            using var source = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var entry = zip.CreateEntry(name).Open();
-            source.CopyTo(entry);
+    public static async Task WriteAsync(string target, string routerLog, CheckPointReport checkPoint)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(routerLog);
+        ArgumentNullException.ThrowIfNull(checkPoint);
+        var data = Path.GetDirectoryName(routerLog)!;
+        var engineLogs = new[] { Path.Combine(data, "engine.previous.log"), Path.Combine(data, "engine.log") };
+        var text = new StringBuilder();
+        text.AppendLine("# Corporate VPN Router — отчёт диагностики");
+        text.AppendLine("Время в журналах — местное время этого компьютера. Снимок состояния может отличаться от состояния в момент сбоя.");
+        text.AppendLine("Строка engine.log: время [этап] событие поля. Начните с последнего session_failed и строк перед ним.");
+        text.AppendLine(new JsonObject
+        {
+            ["UTC"] = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+            ["version"] = Application.ProductVersion.Split('+')[0],
+            ["windows"] = Environment.OSVersion.Version.ToString(),
+            ["arch"] = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture.ToString(),
+        }.ToJsonString());
+        text.AppendLine();
+        text.AppendLine("Последняя записанная ошибка подключения:");
+        var failures = engineLogs.SelectMany(Lines).Where(line => line.Contains(" session_failed ", StringComparison.Ordinal)).ToList();
+        text.AppendLine(failures.Count == 0 ? "В журнале движка нет ошибки подключения." : failures[^1]);
+
+        Section(text, "Последнее состояние Router и проверки");
+        text.AppendLine(Read(Path.Combine(data, "ssl-status.json")) ?? "Данные отсутствуют.");
+
+        Section(text, "Правила доступа");
+        text.AppendLine(RulesSummary(Path.Combine(data, "work-sites.json")));
+
+        Section(text, "Штатный Check Point");
+        var temporary = Path.Combine(Path.GetTempPath(), "router-checkpoint-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture) + ".json");
+        try
+        {
+            var written = await checkPoint.WriteAsync(temporary, CancellationToken.None).ConfigureAwait(true);
+            text.AppendLine(written is null ? "Проверку клиента Check Point выполнить не удалось." : Read(written) ?? "Данные отсутствуют.");
+        }
+        finally
+        {
+            File.Delete(temporary);
         }
 
-        Add(log + ".1", "router.previous.log");
-        Add(log, "router.log");
-        Add(Path.Combine(data, "engine.previous.log"), "engine.previous.log");
-        Add(Path.Combine(data, "engine.log"), "engine.log");
-        Add(Path.Combine(data, "ssl-status.json"), "ssl-status.json");
-        return target;
+        Section(text, "Журнал движка (engine.log): сеть, ответы шлюза, этапы");
+        Append(text, engineLogs);
+
+        Section(text, "Журнал окна (router.log)");
+        Append(text, [routerLog + ".1", routerLog]);
+
+        var folder = Path.GetDirectoryName(Path.GetFullPath(target))!;
+        Directory.CreateDirectory(folder);
+        var partial = target + ".tmp";
+        await File.WriteAllTextAsync(partial, text.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true)).ConfigureAwait(true);
+        File.Move(partial, target, overwrite: true);
+    }
+
+    private static void Section(StringBuilder text, string title)
+    {
+        text.AppendLine();
+        text.AppendLine("## " + title);
+    }
+
+    private static void Append(StringBuilder text, IEnumerable<string> files)
+    {
+        var any = false;
+        foreach (var file in files)
+        {
+            if (Read(file) is { } content)
+            {
+                text.AppendLine("— " + Path.GetFileName(file));
+                text.Append(content);
+                if (!content.EndsWith('\n'))
+                {
+                    text.AppendLine();
+                }
+
+                any = true;
+            }
+        }
+
+        if (!any)
+        {
+            text.AppendLine("Данные отсутствуют.");
+        }
+    }
+
+    private static IEnumerable<string> Lines(string file) =>
+        Read(file)?.Split('\n').Select(line => line.TrimEnd('\r')) ?? [];
+
+    /// <summary>Counts only: the report may be sent on, the rule names stay on this computer.</summary>
+    private static string RulesSummary(string file)
+    {
+        try
+        {
+            var profile = WorkProfile.Load(file);
+            return string.Create(CultureInfo.InvariantCulture,
+                $"Правил: {profile.Sites.Count}, с поддоменами: {profile.Sites.Count(rule => rule.Scope == SiteScope.Tree)}, с коротким именем: {profile.Sites.Count(rule => rule.Alias is not null)}, до входа: {profile.BeforeLogin.Count}, порты: {string.Join(",", profile.Ports)}.");
+        }
+        catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException)
+        {
+            return "Правила не прочитаны: " + error.GetType().Name + ".";
+        }
+    }
+
+    private static string? Read(string file)
+    {
+        try
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            return reader.ReadToEnd();
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
     }
 }
 

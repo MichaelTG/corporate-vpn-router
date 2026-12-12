@@ -457,41 +457,56 @@ def diagnostics():
     window(DIAGNOSTICS)
     time.sleep(1.5)
     shot('diagnostics-opened')
+    texts = [text for _, text in visible_texts(DIAGNOSTICS)]
+    for needed in ('Проверки текущего сеанса', 'Проверить HTTPS', 'Сохранить и открыть логи…'):
+        if needed not in texts:
+            problem(f'the diagnostics window has no «{needed}», as on macOS')
     try:
-        click(DIAGNOSTICS, 'Проверить Check Point…')
-        until(lambda: has_text(DIAGNOSTICS, 'Отчёт сохранён') or has_text(DIAGNOSTICS, 'не удалось'), 'the Check Point report', 90)
-        shot('diagnostics-check-point')
-        close_explorer()
+        click(DIAGNOSTICS, 'Сохранить и открыть логи…')
+        save_report('Диагностика')
     except Exception as error:
-        problem('«Проверить Check Point…»: ' + repr(error))
-    try:
-        click(DIAGNOSTICS, 'Сохранить журналы')
-        time.sleep(3)
-        shot('diagnostics-logs-saved')
-        close_explorer()
-        check_log_bundle('Диагностика')
-    except Exception as error:
-        problem('«Сохранить журналы»: ' + repr(error))
+        problem('«Сохранить и открыть логи…»: ' + repr(error))
     close(DIAGNOSTICS)
 
 
-def check_log_bundle(where):
-    """Router-журналы.zip in Downloads, just written, with router.log and engine.log."""
-    import zipfile
-    bundle = Path.home() / 'Downloads' / 'Router-журналы.zip'
-    if not bundle.exists() or time.time() - bundle.stat().st_mtime > 60:
-        problem(f'{where}: «Сохранить журналы» made no archive in Downloads')
+def save_report(where):
+    """The save dialog opens in Downloads with Router-Logs-….txt; Enter saves it. The report opens
+    and is on the clipboard as a file, as on macOS."""
+    started = time.time()
+    dialog = desktop.window(title='Сохранить журналы Router')
+    dialog.wait('visible', timeout=15)
+    time.sleep(1)
+    shot(f'{where}-save-dialog')
+    press('{ENTER}')
+    downloads = Path.home() / 'Downloads'
+    report = None
+
+    def written():
+        nonlocal report
+        found = [item for item in downloads.glob('Router-Logs-*.txt') if item.stat().st_mtime >= started - 1]
+        report = max(found, key=lambda item: item.stat().st_mtime) if found else None
+        return report is not None
+    if not until(written, f'{where}: the report in Downloads', 120):
+        problem(f'{where}: «Сохранить и открыть логи…» saved no Router-Logs-….txt in Downloads')
         return
-    with zipfile.ZipFile(bundle) as archive:
-        names = archive.namelist()
-    note(f'{where}: log archive has ' + ', '.join(names))
-    if 'router.log' not in names:
-        problem(f'{where}: the log archive has no router.log')
-    if (DATA / 'engine.log').exists() and 'engine.log' not in names:
-        problem(f'{where}: the log archive has no engine.log')
-    extra = [item.name for item in (Path.home() / 'Downloads').glob('Router-журналы*') if item.name != 'Router-журналы.zip']
-    if extra:
-        problem(f'{where}: more than one log archive in Downloads: {extra}')
+    until(lambda: has_text(DIAGNOSTICS, 'Отчёт сохранён'), f'{where}: the saved note', 30)
+    time.sleep(3)
+    shot(f'{where}-report-opened')
+    subprocess.run(['taskkill', '/IM', 'notepad.exe', '/F'], capture_output=True)
+    text = report.read_text(encoding='utf-8-sig', errors='replace')
+    shutil.copy2(report, OUT / f'report-{where}.txt')
+    note(f'{where}: report {report.name}, {len(text)} characters')
+    for needed in ('# Corporate VPN Router — отчёт диагностики', 'Последняя записанная ошибка подключения',
+                   '## Последнее состояние Router и проверки', '## Штатный Check Point', '## Журнал окна (router.log)'):
+        if needed not in text:
+            problem(f'{where}: the report has no «{needed}»')
+    if (DATA / 'engine.log').exists() and '— engine.log' not in text:
+        problem(f'{where}: the report has no engine.log')
+    for secret in ('Pa ss', 'ivanov'):
+        if secret in text:
+            problem(f'{where}: the report has a typed value')
+    if not has_text(DIAGNOSTICS, 'Файл в буфере'):
+        problem(f'{where}: the report was not put on the clipboard')
 
 
 def check_engine_log():
@@ -1036,11 +1051,9 @@ def tray():
         time.sleep(1)
         shot('tray-diagnostics')
         close(DIAGNOSTICS)
-    if tray_menu('Диагностика', 'Сохранить журналы'):
-        time.sleep(3)
-        shot('tray-log')
-        close_explorer()
-        check_log_bundle('tray')
+    if tray_menu('Диагностика', 'Сохранить и открыть логи…'):
+        save_report('tray')
+        close(DIAGNOSTICS)
     if tray_menu('Звук при подключении'):
         tray_menu(picture='tray-sound-toggled')
         press('{ESC}')

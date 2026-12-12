@@ -108,6 +108,19 @@ public class AccessWindowTests
     }
 
     [Fact]
+    public void A_file_saved_with_a_byte_order_mark_imports()
+    {
+        WithWindow(TypedByHand, window =>
+        {
+            var path = Path.Combine(WindowsPaths.DataDirectory, "rules-notepad.json");
+            File.WriteAllText(path, FromMac.ToJsonString(), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            window.ImportFile(path);
+
+            Assert.Equal(17, Rows(Table(window)).Count);
+        });
+    }
+
+    [Fact]
     public void Importing_the_same_file_again_adds_nothing()
     {
         WithWindow(TypedByHand, window =>
