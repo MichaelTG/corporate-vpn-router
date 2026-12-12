@@ -473,8 +473,13 @@ def save_report(where):
     """The save dialog opens in Downloads with Router-Logs-….txt; Enter saves it. The report opens
     and is on the clipboard as a file, as on macOS."""
     started = time.time()
-    dialog = desktop.window(title='Сохранить журналы Router')
-    dialog.wait('visible', timeout=15)
+    # Windows shows the save dialog inside the window that asked for it.
+    dialog = window(DIAGNOSTICS).child_window(title='Сохранить журналы Router', control_type='Window')
+    try:
+        dialog.wait('visible', timeout=20)
+    except Exception:
+        press('{ESC}')
+        raise
     time.sleep(1)
     shot(f'{where}-save-dialog')
     press('{ENTER}')
