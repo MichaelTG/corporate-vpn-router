@@ -48,6 +48,10 @@ jobs:
         env:
           OCPROXY: ${{ github.workspace }}\ocproxy.exe
         run: python -B Tests/OSLayer/test_ocproxy_packets.py -v
+      - name: The engine's SSL tunnel with the supervisor and ocproxy.exe
+        env:
+          OCPROXY: ${{ github.workspace }}\ocproxy.exe
+        run: python -B Tests/Windows/test_dataplane_windows.py -v
       - uses: actions/upload-artifact@v7
         with:
           name: ocproxy-windows-x64
