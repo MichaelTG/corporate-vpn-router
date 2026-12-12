@@ -64,7 +64,31 @@ def main():
             print(f'overlay {theirs.relative_to(workspace)}: {changed} changed lines')
             theirs.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ours, theirs)
+    if sys.platform == 'win32':
+        windows(workspace)
     (dest / 'WORKSPACE').write_text(str(workspace), encoding='utf-8')
+
+
+def windows(workspace):
+    """Windows only: the packet-socket patch and a tun build script that cannot fail on wintun.dll."""
+    import subprocess
+    subprocess.run(['patch', '-p1', '-i', str(BRIDGE / 'windows-bridge.patch')], cwd=workspace, check=True)
+    # tun's build script runs `cargo metadata` to find and copy wintun.dll. Inside this
+    # vendored workspace that call fails and stops the build. The bridge never opens a
+    # TUN device or loads wintun.dll, so a missing copy is skipped instead.
+    crate = next(workspace.glob('cargo-vendor/tun-0.8.*'))
+    build = crate / 'build.rs'
+    text = build.read_text(encoding='utf-8')
+    old = 'let crate_dir = get_crate_dir("wintun-bindings")?;'
+    if old not in text:
+        raise SystemExit('tun build.rs changed: ' + str(build))
+    build.write_text(text.replace(old, 'let Ok(crate_dir) = get_crate_dir("wintun-bindings") else { return Ok(()) };'),
+                     encoding='utf-8')
+    checksum = crate / '.cargo-checksum.json'
+    record = json.loads(checksum.read_text(encoding='utf-8'))
+    record['files']['build.rs'] = hashlib.sha256(build.read_bytes()).hexdigest()
+    checksum.write_text(json.dumps(record), encoding='utf-8')
+    print('windows: packet-socket patch applied; tun build script tolerates a missing wintun.dll')
 
 
 if __name__ == '__main__':

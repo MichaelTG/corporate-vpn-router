@@ -21,6 +21,8 @@ jobs:
         run: python -B Tests/OSLayer/test_checkpoint_windows.py -v
       - name: «Доступы» engine side
         run: python -B Tests/Windows/test_rules_windows.py -v
+      - name: IPsec bridge glue (packet socket, lifeline, Job Object)
+        run: python -B Tests/Windows/test_ipsec_windows.py -v
       - name: engine.log on a real network
         run: python -B Tests/Windows/test_engine_log.py -v
       - name: Engine modules import on Windows

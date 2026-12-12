@@ -246,6 +246,13 @@ fn stop_requested() -> tokio::sync::watch::Receiver<bool> {
         tokio::spawn(async move {
             request.await;
             let _ = tx.send(true);
+            // Windows has no parent-watch thread: a bridge still blocked on a pipe read
+            // ends here, after the connected loop's bounded sign-out has had its time.
+            #[cfg(windows)]
+            {
+                tokio::time::sleep(Duration::from_secs(6)).await;
+                std::process::exit(0);
+            }
         });
         rx
     })

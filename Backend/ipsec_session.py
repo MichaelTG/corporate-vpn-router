@@ -23,6 +23,8 @@ from gateway_disconnect import disconnect_details, diagnostic_words
 
 ROOT = Path(__file__).resolve().parent
 BINARY = ROOT / ('cvr-ipsec' + ('.exe' if os.name == 'nt' else ''))
+# Tests replace the bridge with a script: [interpreter, script].
+BRIDGE_COMMAND = None
 MAX_LINE = 1048576
 
 
@@ -179,7 +181,7 @@ def run_ipsec(address, snapshot, username, realm, utils, cfg, adapter, request, 
         if windows:
             end, life = channel.child_end(), lifeline.child_end()
             # A Job Object ends the bridge with the engine, as the parent watch does on macOS.
-            proc = system.spawn_worker([BINARY], {'CVR_PACKET_SOCKET': str(end.native),
+            proc = system.spawn_worker(BRIDGE_COMMAND or [BINARY], {'CVR_PACKET_SOCKET': str(end.native),
                                                   'CVR_LIFELINE': str(life.native)},
                                        [end, life], group=True, pipes=True)
         else:

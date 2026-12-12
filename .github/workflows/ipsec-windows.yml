@@ -6,6 +6,8 @@ on:
     paths:
       - 'ThirdParty/ipsec-bridge/**'
       - 'scripts/assemble-ipsec-source.py'
+      - 'Backend/ipsec_session.py'
+      - 'Tests/Windows/test_ipsec_windows.py'
       - '.github/workflows/ipsec-windows.yml'
   workflow_dispatch:
 
@@ -45,18 +47,24 @@ jobs:
       - name: Build cvr-ipsec.exe
         run: |
           cd "$(cat "$RUNNER_TEMP/ipsec-src/WORKSPACE")"
-          # The one Windows addition: take the packet socket handle Router passes.
-          patch -p1 < "$GITHUB_WORKSPACE/ThirdParty/ipsec-bridge/windows-bridge.patch"
           which nasm; "$PERL" -v | sed -n 2p
-          # tun's build script calls `cargo metadata` only to copy wintun.dll, which the
-          # bridge never loads; offline it must read the vendored sources.
-          export CARGO_NET_OFFLINE=true
+
           set +e
           cargo build --offline --locked --release -p cvr-ipsec --target x86_64-pc-windows-msvc 2>&1 | tee "$RUNNER_TEMP/ipsec-build.log"
           status=${PIPESTATUS[0]}
           echo "---- errors ----"
           grep -E "^(error|warning: unused)" -A6 "$RUNNER_TEMP/ipsec-build.log" | head -400
           exit $status
+      - name: The built bridge takes its handles and stops on its lifeline
+        run: |
+          exe="$(cat "$RUNNER_TEMP/ipsec-src/WORKSPACE")/target/x86_64-pc-windows-msvc/release/cvr-ipsec.exe"
+          ls -l "$exe"
+          CVR_IPSEC_EXE="$(cygpath -w "$exe")" python -B Tests/Windows/test_ipsec_windows.py -v
+          mkdir -p "$RUNNER_TEMP/ipsec-out" && cp "$exe" "$RUNNER_TEMP/ipsec-out/"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cvr-ipsec-windows-x64
+          path: ${{ runner.temp }}/ipsec-out/cvr-ipsec.exe
       - uses: actions/upload-artifact@v7
         if: always()
         with:
