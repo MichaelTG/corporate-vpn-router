@@ -121,6 +121,23 @@ class WindowsTunnel(unittest.TestCase):
 
         async def run():
             loop = asyncio.get_running_loop()
+            selector = loop._selector
+            real_select = selector.select
+
+            def checked_select(timeout=None):
+                # On 10038, name the registered socket that is no longer a socket and its callback.
+                try:
+                    return real_select(timeout)
+                except OSError as error:
+                    if getattr(error, 'winerror', None) == 10038:
+                        import ctypes
+                        ws2 = ctypes.windll.ws2_32
+                        for fd, key in list(selector.get_map().items()):
+                            value, size = ctypes.c_int(), ctypes.c_int(4)
+                            if ws2.getsockopt(fd, 0xffff, 0x1008, ctypes.byref(value), ctypes.byref(size)) != 0:
+                                print('DEAD SOCKET', fd, key.fileobj, key.events, key.data, flush=True)
+                    raise
+            selector.select = checked_select
             real_dial = loop.sock_connect
 
             async def dial(raw, address):
