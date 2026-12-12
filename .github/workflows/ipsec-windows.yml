@@ -32,13 +32,17 @@ jobs:
             -p 'Corporate-VPN-Router-0.3.19-IPsec-source.zip' -D "$RUNNER_TEMP/ipsec-download"
       - name: Assemble the workspace with the current bridge files
         run: python -B scripts/assemble-ipsec-source.py "$RUNNER_TEMP/ipsec-download/Corporate-VPN-Router-0.3.19-IPsec-source.zip" "$RUNNER_TEMP/ipsec-src"
-      - name: Rust
+      - name: Rust and the OpenSSL build tools (Strawberry Perl, NASM)
         run: |
           rustup show
           rustup target add x86_64-pc-windows-msvc
+          choco install nasm --no-progress -y > /dev/null
+          echo "/c/Program Files/NASM" >> "$GITHUB_PATH"
+          echo "/c/Strawberry/perl/bin" >> "$GITHUB_PATH"
       - name: Build cvr-ipsec.exe
         run: |
           cd "$(cat "$RUNNER_TEMP/ipsec-src/WORKSPACE")"
+          which perl nasm; perl -v | sed -n 2p
           set +e
           cargo build --offline --locked --release -p cvr-ipsec --target x86_64-pc-windows-msvc 2>&1 | tee "$RUNNER_TEMP/ipsec-build.log"
           status=${PIPESTATUS[0]}
