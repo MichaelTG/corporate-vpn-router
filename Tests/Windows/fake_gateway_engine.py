@@ -171,7 +171,7 @@ def main():
     time.sleep(1)
     say({'stage': 'gateway_dns_verified'})
     time.sleep(1)
-    say({'request': 'username', 'prompt': 'Логин', 'site': 'vpn.corp.example', 'pin': 'ab', 'realm': 'otp'})
+    say({'request': 'username', 'prompt': 'Логин', 'site': 'vpn.corp.example', 'pin': 'ab', 'realm': 'otp', 'transport': 'ssl'})
     answer()
     time.sleep(1)
     say({'request': 'secret', 'prompt': 'Введите код из SMS', 'factor': 'otp'})

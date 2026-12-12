@@ -68,8 +68,13 @@ def problem(text):
     problems.append(f'{step_number:02d}: {text}')
 
 
+def app_window(title):
+    """Router's own window: its confirmations (TaskDialog) carry the same title."""
+    return desktop.window(title=title, control_type='Window', class_name_re='WindowsForms10.*')
+
+
 def window(title, timeout=20):
-    spec = desktop.window(title=title, control_type='Window')
+    spec = app_window(title)
     spec.wait('visible', timeout=timeout)
     return spec
 
@@ -83,7 +88,7 @@ def shown(element):
 
 def visible_texts(title):
     try:
-        spec = desktop.window(title=title, control_type='Window')
+        spec = app_window(title)
         if not spec.exists(timeout=0.5):
             return []
         return [(e.element_info.control_type, e.window_text()) for e in spec.wrapper_object().descendants() if shown(e) and e.window_text()]
@@ -132,7 +137,7 @@ def close_explorer():
 def check_inside(title):
     """Every visible text of the window lies inside it: nothing runs past an edge."""
     try:
-        spec = desktop.window(title=title, control_type='Window')
+        spec = app_window(title)
         if not spec.exists(timeout=0.3):
             return
         top = spec.wrapper_object()
@@ -200,7 +205,7 @@ def has_text(title, fragment):
 
 def primary():
     for name in ('Подключить', 'Отменить вход', 'Отключить рабочий туннель', 'Отключение…'):
-        if desktop.window(title=MAIN, control_type='Window').child_window(title=name, control_type='Button').exists(timeout=0.2):
+        if app_window(MAIN).child_window(title=name, control_type='Button').exists(timeout=0.2):
             return name
     return None
 
@@ -301,7 +306,7 @@ def run_setup(setup, label):
                         if button.window_text() in ('Да', 'Завершить', 'ОК', 'OK'):
                             button.click_input()
                             break
-            process.kill()
+            subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True)
             return False
         shot(f'{label}-page-{page + 1}')
         accept = wizard.child_window(title_re='^Я принимаю.*', control_type='RadioButton')
@@ -326,7 +331,7 @@ def run_setup(setup, label):
     except subprocess.TimeoutExpired:
         problem(f'{label}: Setup did not finish')
         shot(f'{label}-setup-stuck')
-        process.kill()
+        subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True)
         return False
     if process.returncode != 0:
         problem(f'{label}: Setup exited with {process.returncode}')
@@ -891,7 +896,7 @@ def tray():
         return
     note('tray icon: ' + icon.window_text())
     icon.click_input()
-    if until(lambda: desktop.window(title=MAIN, control_type='Window').exists(timeout=0.2), 'the window after clicking the tray icon', 10):
+    if until(lambda: app_window(MAIN).exists(timeout=0.2), 'the window after clicking the tray icon', 10):
         shot('tray-left-click-opens-window')
     close(MAIN)
     tray_menu(picture='tray-menu')
@@ -933,6 +938,7 @@ def tray():
     else:
         login_command = None
     if tray_menu('Завершить'):
+        confirm_dialog('Отключить и выйти', 3)
         if not until(lambda: not router_running(), 'Router to quit from the tray menu', 15):
             shot('tray-quit-failed')
         else:
@@ -944,7 +950,7 @@ def tray():
         until(router_running, 'Router started at sign-in', 20)
         time.sleep(5)
         shot('started-at-sign-in')
-        if desktop.window(title=MAIN, control_type='Window').exists(timeout=1):
+        if app_window(MAIN).exists(timeout=1):
             problem('Router started at sign-in shows its window instead of staying in the tray')
         if tray_icon() is None:
             problem('Router started at sign-in has no tray icon')
@@ -1104,6 +1110,42 @@ def uninstall_while_running():
     shot('uninstalled-while-running')
 
 
+def confirm_dialog(button_name, timeout=5):
+    """Router's own confirmation (TaskDialog): clicks the named button if it is shown."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for top in desktop.windows(class_name='#32770'):
+            for button in top.descendants(control_type='Button'):
+                if button.window_text() == button_name and shown(button):
+                    shot('confirm-' + button_name)
+                    button.click_input()
+                    note(f'confirmed «{button_name}»')
+                    time.sleep(1)
+                    return True
+        time.sleep(0.3)
+    return False
+
+
+def recover():
+    """After a failed step: back to a disconnected, visible Router so the next step is fair."""
+    try:
+        for top in desktop.windows(class_name='#32770'):
+            if top.window_text() == MAIN:
+                top.close()
+        if not router_running() and (APP / 'Router.exe').exists():
+            subprocess.Popen([str(APP / 'Router.exe')])
+            time.sleep(3)
+        if (APP / 'Router.exe').exists():
+            os.startfile(str(START_MENU))
+            window(MAIN, timeout=15)
+            if primary() in ('Отменить вход', 'Отключить рабочий туннель'):
+                click(MAIN, primary())
+                until(lambda: primary() == 'Подключить', '«Подключить» while recovering', 20)
+        note('recovered')
+    except Exception as error:
+        note('recover failed ' + repr(error))
+
+
 def write_rules(path):
     def rule(domain, scope='exact', alias=None, tcp=None):
         item = {'domain': domain, 'scope': scope, 'tcp': tcp or '*'}
@@ -1148,6 +1190,7 @@ def main():
                 shot('crash-' + name)
             except Exception:
                 pass
+            recover()
     events = subprocess.run(
         ['powershell', '-NoProfile', '-Command',
          "Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddHours(-1)} -ErrorAction SilentlyContinue | "

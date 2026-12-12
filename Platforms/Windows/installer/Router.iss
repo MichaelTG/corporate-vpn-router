@@ -25,7 +25,9 @@ OutputBaseFilename=CorporateVPNRouter-{#AppVersion}-Setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-CloseApplications=yes
+; Router is closed by [Code] below. The Restart Manager waits forever at «Закрытие приложений…»
+; when Router shows a dialog, and cannot close a copy that lives only in the tray.
+CloseApplications=no
 RestartApplications=no
 UninstallDisplayIcon={app}\Router.exe
 LicenseFile={#SourceDir}\Licenses\GPL-3.txt

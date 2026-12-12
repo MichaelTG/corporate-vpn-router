@@ -41,7 +41,10 @@ internal sealed class DiagnosticsWindow : Form
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 24));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        // Times appear after the window is sized: the column is as wide as the longest one
+        // in the user's format («23:59:59» or «11:59:59 PM»).
+        var longestTime = new DateTime(2000, 1, 1, 23, 59, 59).ToString("T", CultureInfo.CurrentCulture);
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, TextRenderer.MeasureText(longestTime, Font).Width + 12));
         foreach (var name in SessionChecks.Names)
         {
             var dot = new Panel { Size = new Size(12, 12), Margin = new Padding(4, 7, 4, 4) };
