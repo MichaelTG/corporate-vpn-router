@@ -373,8 +373,13 @@ class WindowsSystem(System):
         startup.lpAttributeList = {'handle_list': [i.native for i in inherited]}
         flags = self._CREATE_NO_WINDOW | (self._CREATE_NEW_PROCESS_GROUP if group else 0)
         environment = dict(env)
-        # Windows cannot start Python without SYSTEMROOT in the environment.
+        # Windows cannot start Python without SYSTEMROOT in the environment. The worker also
+        # needs the user's folders: without LOCALAPPDATA and USERPROFILE it cannot find the
+        # data folder (work-sites.json, engine.log) and Python cannot find a home directory.
         environment.setdefault('SYSTEMROOT', os.environ.get('SYSTEMROOT', r'C:\Windows'))
+        for name in ('LOCALAPPDATA', 'USERPROFILE', 'TEMP', 'TMP'):
+            if name in os.environ:
+                environment.setdefault(name, os.environ[name])
         proc = subprocess.Popen([str(a) for a in argv], env=environment, close_fds=True,
                                 startupinfo=startup, creationflags=flags,
                                 stdin=subprocess.PIPE if pipes else subprocess.DEVNULL,

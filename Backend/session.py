@@ -326,6 +326,7 @@ async def dataplane(session, address, context, client, ranges):
             if not ready and time.monotonic() - start > 20:
                 raise Refused('SSL_HELLO_TIMEOUT')
             if adapter.proc and adapter.proc.poll() is not None:
+                trace('socks_supervisor_exited', code=adapter.proc.returncode)
                 raise Refused('PROXY_EXITED')
             if adapter.is_up and not ready:
                 try:

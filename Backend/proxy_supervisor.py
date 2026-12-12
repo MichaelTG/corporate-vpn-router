@@ -124,10 +124,10 @@ def main():
 
 
 if __name__ == '__main__':
-    if oslayer.current().name == 'windows':
-        # engine.log is the Windows engine's journal; macOS keeps its own diagnostics.
-        engine_log.attach(oslayer.current().data_dir, 'socks')
     try:
+        if oslayer.current().name == 'windows':
+            # engine.log is the Windows engine's journal; macOS keeps its own diagnostics.
+            engine_log.attach(oslayer.current().data_dir, 'socks')
         main()
     except BaseException as error:
         if not isinstance(error, SystemExit):
