@@ -87,6 +87,17 @@ public class ConnectionMachineTests
     }
 
     [Fact]
+    public void A_rejected_login_shows_what_the_gateway_said()
+    {
+        machine.Begin();
+        Apply(UsernameRequest);
+        machine.Submit("ivanov");
+        Apply("""{"stage":"failed","code":"AUTHENTICATION_REJECTED","server_code":101,"server_words":["access","denied","wrong","user","name","or","password"]}""");
+
+        Assert.EndsWith("Ответ шлюза (код 101): «access denied wrong user name or password».", machine.Snapshot.Note, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_empty_login_is_not_sent()
     {
         machine.Begin();

@@ -364,7 +364,7 @@ public sealed class ConnectionMachine
                 }
 
                 EndPasswordAttempt();
-                Set(ConnectionPhase.Failed, StatusTexts.Error, StatusTexts.Failure(code, message.Integer("server_code")), failureCode: code);
+                Set(ConnectionPhase.Failed, StatusTexts.Error, StatusTexts.Failure(code, message.Integer("server_code"), message.Strings("server_words")), failureCode: code);
                 return [];
             case "transport_lost" or "server_disconnect" or "dataplane_closed":
                 if (Snapshot.Phase == ConnectionPhase.Connected)

@@ -141,9 +141,22 @@ public static class StatusTexts
         _ => null,
     };
 
-    public static string Failure(string code, int? serverCode)
+    public static string Failure(string code, int? serverCode, IReadOnlyList<string>? serverWords = null)
     {
         var text = Failures.TryGetValue(code, out var known) ? known : $"Подключение закрыто ({code}).";
+        if (code == "AUTHENTICATION_REJECTED")
+        {
+            // The gateway's own reason, filtered by the engine to words from a fixed list.
+            var words = serverWords is { Count: > 0 } ? string.Join(' ', serverWords) : null;
+            return (words, serverCode) switch
+            {
+                ({ } said, { } number) => $"{text} Ответ шлюза (код {number}): «{said}».",
+                ({ } said, null) => $"{text} Ответ шлюза: «{said}».",
+                (null, { } number) => $"{text} Код шлюза: {number}.",
+                _ => text,
+            };
+        }
+
         return code == "SSL_SESSION_REFUSED" && serverCode is { } gateway ? $"{text} Код шлюза: {gateway}." : text;
     }
 

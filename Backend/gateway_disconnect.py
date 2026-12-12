@@ -20,7 +20,15 @@ ike ipsec identity challenge fingerprint fingerprints negotiation negotiate payl
 """.split())
 
 
-def diagnostic_words(value):
+# Why a gateway refuses a sign-in. Only these words of its message are kept.
+AUTHENTICATION_WORDS = DISCONNECT_WORDS | frozenset("""
+wrong name password passwords username credentials credential account accounts locked lock
+blocked suspended otp passcode pin sms radius indeed factor first second next again try
+attempts attempt reset change new must enter unknown missing authenticate authenticated or
+""".split())
+
+
+def diagnostic_words(value, allowed=DISCONNECT_WORDS):
     if not isinstance(value, str):
         return []
     # Tokens have to be standalone words. Embedded names, IDs, domains and
@@ -28,7 +36,7 @@ def diagnostic_words(value):
     words = []
     for token in value.lower().split()[:100]:
         token = token.strip('.,;:!?"()')
-        if token in DISCONNECT_WORDS:
+        if token in allowed:
             words.append(token)
     return words[:40]
 

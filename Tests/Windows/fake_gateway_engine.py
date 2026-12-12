@@ -8,6 +8,7 @@ was typed. fake-mode.txt beside it picks the scenario:
 
   signin   the gateway check, login, SMS code, password, then a working tunnel
   silent   the gateway check starts and the gateway never answers
+  rejected login and code, then the gateway refuses them with its own reason
 
 The working tunnel is a real SOCKS5 server on 127.0.0.1:1090 with the worker's control
 endpoint, as the real engine has, so Router's browser routing (http_router.py) carries
@@ -176,6 +177,11 @@ def main():
     time.sleep(1)
     say({'request': 'secret', 'prompt': 'Введите код из SMS', 'factor': 'otp'})
     answer()
+    if mode == 'rejected':
+        time.sleep(1)
+        say({'stage': 'failed', 'code': 'AUTHENTICATION_REJECTED', 'failed_phase': 'gateway_verified',
+             'server_code': 101, 'server_words': ['access', 'denied', 'wrong', 'user', 'name', 'or', 'password']})
+        return 1
     time.sleep(1)
     say({'request': 'secret', 'prompt': 'password:', 'factor': 'password'})
     answer()

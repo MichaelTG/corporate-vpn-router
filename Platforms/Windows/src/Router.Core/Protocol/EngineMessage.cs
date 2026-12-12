@@ -18,6 +18,12 @@ public abstract record EngineMessage(JsonElement Body)
             ? number
             : null;
 
+    /// <summary>An array of strings; other items are skipped.</summary>
+    public IReadOnlyList<string> Strings(string name) =>
+        Body.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Array
+            ? value.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!).ToList()
+            : [];
+
     public bool? Flag(string name) =>
         Body.TryGetProperty(name, out var value)
             ? value.ValueKind switch

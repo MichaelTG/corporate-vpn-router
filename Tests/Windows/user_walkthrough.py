@@ -747,6 +747,26 @@ def sign_in_methods():
         problem('no login field after going back to «Код + пароль»')
 
 
+def gateway_refuses():
+    """The gateway refuses the login and code: its reason is in the window and in the log."""
+    use_fake_engine('rejected')
+    click(MAIN, 'Подключить')
+    code_then()
+    until(lambda: has_text(MAIN, 'Шлюз отклонил вход'), 'the refusal', 20)
+    time.sleep(1)
+    shot('gateway-refused')
+    check_main('gateway refused')
+    if not has_text(MAIN, 'Ответ шлюза (код 101): «access denied wrong user name or password».'):
+        problem('the window does not show what the gateway said')
+    log = (DATA / 'router.log').read_text(encoding='utf-8', errors='replace')
+    if 'Ответ шлюза (код 101)' not in log:
+        problem('router.log does not have what the gateway said')
+    if 'вопрос: Одноразовый код' not in log:
+        problem('router.log does not say which question was on screen')
+    if '123456' in log:
+        problem('router.log has the typed code')
+
+
 def sign_in_saved_password():
     """The password saved last time answers the gateway; only the code is typed."""
     use_fake_engine('signin')
@@ -1181,7 +1201,7 @@ def main():
     rules = write_rules(downloads / 'Router-мой-набор.json')
     steps = [install, first_window, sign_in_methods, access_by_hand, lambda: access_import(rules),
              access_save_and_reopen, diagnostics, real_engine, silent_gateway, sign_in,
-             sign_in_saved_password, change_login, tray, reinstall_over_connected, forget_password,
+             gateway_refuses, sign_in_saved_password, change_login, tray, reinstall_over_connected, forget_password,
              uninstall_from_tray, previous_version_connected, update_over_previous, uninstall_while_running]
     for step in steps:
         name = getattr(step, '__name__', 'step')

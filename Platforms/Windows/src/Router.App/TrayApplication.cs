@@ -39,7 +39,11 @@ internal sealed class TrayApplication : ApplicationContext
     private string? tooltip;
     private Icon? shownIcon;
     private Bitmap? statusImage;
-    private (ConnectionPhase, string, string?)? logged;
+    private (ConnectionPhase, string, string?, string?)? logged;
+
+    /// <summary>Questions Router itself names; a gateway's own wording is not written to the log.</summary>
+    private static readonly HashSet<string> KnownQuestions =
+        ["Логин", "Одноразовый код", "Введите новый одноразовый код", "Рабочий пароль", "Пароль", "Подтвердите привязку к шлюзу", "Другой удостоверяющий центр"];
     private bool quitting;
 
     public TrayApplication(Func<SynchronizationContext, ConnectionController> compose, TrayServices services, bool showWindow)
@@ -240,14 +244,18 @@ internal sealed class TrayApplication : ApplicationContext
     /// <summary>States and failure codes only: a snapshot never holds what the user typed.</summary>
     private void Log(ConnectionSnapshot snapshot)
     {
-        var entry = (snapshot.Phase, snapshot.Title, snapshot.FailureCode);
+        // Which question was on screen, so two questions in a row are both in the log.
+        var question = snapshot.Prompt is { } prompt
+            ? (KnownQuestions.Contains(prompt.Title) ? prompt.Title : "другой вопрос шлюза") + $" ({prompt.Kind})"
+            : null;
+        var entry = (snapshot.Phase, snapshot.Title, snapshot.FailureCode, question);
         if (entry == logged)
         {
             return;
         }
 
         logged = entry;
-        services.Log.Write("state", $"{snapshot.Phase} {snapshot.FailureCode}".TrimEnd() + " · " + snapshot.Note);
+        services.Log.Write("state", $"{snapshot.Phase} {snapshot.FailureCode}".TrimEnd() + " · " + snapshot.Note + (question is null ? string.Empty : " · вопрос: " + question));
     }
 
     private bool Confirm(string heading, string text, string yes)

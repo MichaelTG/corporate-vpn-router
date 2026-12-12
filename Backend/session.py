@@ -463,7 +463,13 @@ def main():
                 return
             try:
                 session.init()
-            except auth.AuthenticationRejected:
+            except auth.AuthenticationRejected as rejected:
+                # The gateway's own reason, as words from a fixed list: a login, code or
+                # name inside the message never leaves this process.
+                from gateway_disconnect import diagnostic_words, AUTHENTICATION_WORDS
+                gateway_code = str(rejected.code).strip()
+                STATE['server_code'] = int(gateway_code) if re.fullmatch(r'-?\d{1,9}', gateway_code) else None
+                STATE['server_words'] = diagnostic_words(rejected.message, AUTHENTICATION_WORDS)
                 raise Refused('AUTHENTICATION_REJECTED') from None
         status('authenticated')
         session.auth_obj.login=session.auth_obj.pwd=None

@@ -75,7 +75,11 @@ def dec(data, unscramble=True):
 
 
 class AuthenticationRejected(Exception):
-    pass
+    """The gateway refused the credentials. Keeps the gateway's own code and message."""
+    def __init__(self, code="", message=""):
+        super().__init__("authentication rejected")
+        self.code = code
+        self.message = message
 
 
 class AuthHelper(object):
@@ -172,6 +176,7 @@ class AuthHelper(object):
         active_key = rd.get("active_key", "")
         auth_ok = rd.get("is_authenticated", "") == "true"
         if rd.get("authn_status", "") != "done" or  (not auth_ok) or (not active_key):
+            code = msg = ""
             if not auth_ok:
                 msgenc = rd.get("error_message", "")
                 code = rd.get("error_code", "")
@@ -180,7 +185,7 @@ class AuthHelper(object):
                     msg = rd.get("error_msg", "")
 
             if rd.get("is_authenticated") == "false" or rd.get("authn_status") in ("failed", "denied"):
-                raise AuthenticationRejected()
+                raise AuthenticationRejected(code if isinstance(code, str) else "", msg if isinstance(msg, str) else "")
             raise Exception("Incomplete authentication response")
         self.sid = rd.get("session_id")
         self.auth_exp = datetime.datetime.now() + datetime.timedelta(seconds=int(rd.get("active_key_timeout")))
