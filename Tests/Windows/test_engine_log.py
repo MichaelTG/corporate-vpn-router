@@ -39,14 +39,16 @@ class EngineLog(unittest.TestCase):
     def test_tcp_with_interface_and_tls_error(self):
         engine_log.set_stage('verifying_gateway')
         raw = socket.create_connection(('example.com', 443), timeout=10)
+        # A context with no trusted roots: the certificate check fails whatever the server is.
+        untrusted = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         with self.assertRaises(ssl.SSLCertVerificationError):
-            ssl.create_default_context().wrap_socket(raw, server_hostname='router-check.invalid')
+            untrusted.wrap_socket(raw, server_hostname='example.com')
         raw.close()
         log = text()
         line = next(item for item in log.splitlines() if ' tcp_ok ' in item)
         if sys.platform == 'win32':
             self.assertIn(' via=', line)
-        self.assertIn('tls_error name=router-check.invalid error=SSLCertVerificationError verify=', log)
+        self.assertIn('tls_error name=example.com error=SSLCertVerificationError verify=', log)
 
     def test_redial_as_in_the_macos_release(self):
         engine_log.set_stage('gateway_recheck')
