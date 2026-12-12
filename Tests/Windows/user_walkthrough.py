@@ -453,13 +453,56 @@ def diagnostics():
     except Exception as error:
         problem('«Проверить Check Point…»: ' + repr(error))
     try:
-        click(DIAGNOSTICS, 'Открыть журнал')
+        click(DIAGNOSTICS, 'Сохранить журналы')
         time.sleep(3)
-        shot('diagnostics-log-opened')
+        shot('diagnostics-logs-saved')
         close_explorer()
+        check_log_bundle('Диагностика')
     except Exception as error:
-        problem('«Открыть журнал»: ' + repr(error))
+        problem('«Сохранить журналы»: ' + repr(error))
     close(DIAGNOSTICS)
+
+
+def check_log_bundle(where):
+    """Router-журналы.zip in Downloads, just written, with router.log and engine.log."""
+    import zipfile
+    bundle = Path.home() / 'Downloads' / 'Router-журналы.zip'
+    if not bundle.exists() or time.time() - bundle.stat().st_mtime > 60:
+        problem(f'{where}: «Сохранить журналы» made no archive in Downloads')
+        return
+    with zipfile.ZipFile(bundle) as archive:
+        names = archive.namelist()
+    note(f'{where}: log archive has ' + ', '.join(names))
+    for name in ('router.log', 'engine.log'):
+        if name not in names:
+            problem(f'{where}: the log archive has no {name}')
+    extra = [item.name for item in (Path.home() / 'Downloads').glob('Router-журналы*') if item.name != 'Router-журналы.zip']
+    if extra:
+        problem(f'{where}: more than one log archive in Downloads: {extra}')
+
+
+def check_engine_log():
+    """The real engine wrote engine.log: stages, the gateway's DNS/TCP/TLS outcome and why it stopped."""
+    log = DATA / 'engine.log'
+    if not log.exists():
+        problem('the real engine wrote no engine.log')
+        return
+    text = log.read_text(encoding='utf-8', errors='replace')
+    shutil.copy2(log, OUT / 'engine.log')
+    lines = text.splitlines()
+    note(f'engine.log: {len(lines)} lines; last: ' + ' | '.join(lines[-6:]))
+    for needed in ('engine_started', '] stage', 'session_failed'):
+        if needed not in text:
+            problem(f'engine.log has no «{needed}»')
+    if not any(word in text for word in ('dns_ok', 'dns_error', 'tcp_ok', 'tcp_error')):
+        problem('engine.log does not show the network outcome')
+    if 'ivanov' in text:
+        problem('engine.log has the typed login')
+    files = [item.name for item in DATA.glob('engine*.log')]
+    if len(files) > 2:
+        problem(f'more than two engine logs: {files}')
+    if (DATA / 'Selective' / 'ConnectionDiagnostics').exists():
+        problem('the Windows engine wrote the macOS per-connection trace files')
 
 
 def type_login(login):
@@ -494,6 +537,7 @@ def real_engine():
         until(lambda: primary() == 'Подключить', '«Подключить» after cancel', 15)
         shot('real-engine-cancelled')
     note('real engine ended with: ' + json.dumps(main_texts()[:8], ensure_ascii=False))
+    check_engine_log()
 
 
 def use_fake_engine(mode):
@@ -767,6 +811,21 @@ def gateway_refuses():
         problem('router.log has the typed code')
 
 
+def gateway_wants_ipsec():
+    """The gateway accepts only IPsec: said at once, before the login or the code is asked."""
+    use_fake_engine('ipsec')
+    click(MAIN, 'Подключить')
+    until(lambda: has_text(MAIN, 'только через IPsec'), 'the IPsec notice', 20)
+    time.sleep(1)
+    shot('gateway-wants-ipsec')
+    check_main('gateway wants IPsec')
+    if edit_boxes(MAIN, secret=True):
+        problem('a code field is shown although the gateway accepts only IPsec')
+    replies = (ENGINE / 'fake-replies.txt')
+    if replies.exists() and replies.read_text(encoding='utf-8').strip():
+        problem('Router sent answers although the gateway accepts only IPsec')
+
+
 def sign_in_saved_password():
     """The password saved last time answers the gateway; only the code is typed."""
     use_fake_engine('signin')
@@ -941,10 +1000,11 @@ def tray():
         time.sleep(1)
         shot('tray-diagnostics')
         close(DIAGNOSTICS)
-    if tray_menu('Диагностика', 'Открыть журнал'):
+    if tray_menu('Диагностика', 'Сохранить журналы'):
         time.sleep(3)
         shot('tray-log')
         close_explorer()
+        check_log_bundle('tray')
     if tray_menu('Звук при подключении'):
         tray_menu(picture='tray-sound-toggled')
         press('{ESC}')
@@ -1201,7 +1261,7 @@ def main():
     rules = write_rules(downloads / 'Router-мой-набор.json')
     steps = [install, first_window, sign_in_methods, access_by_hand, lambda: access_import(rules),
              access_save_and_reopen, diagnostics, real_engine, silent_gateway, sign_in,
-             gateway_refuses, sign_in_saved_password, change_login, tray, reinstall_over_connected, forget_password,
+             gateway_refuses, gateway_wants_ipsec, sign_in_saved_password, change_login, tray, reinstall_over_connected, forget_password,
              uninstall_from_tray, previous_version_connected, update_over_previous, uninstall_while_running]
     for step in steps:
         name = getattr(step, '__name__', 'step')

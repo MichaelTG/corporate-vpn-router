@@ -44,7 +44,7 @@ public static class StatusTexts
     {
         var minutes = Math.Max(1, (int)Math.Round(limit.TotalMinutes));
         var where = string.IsNullOrWhiteSpace(step) ? string.Empty : " Шаг: «" + step.Trim().TrimEnd('…', '.') + "».";
-        return $"Подключение остановлено: {minutes} мин. без ответа от шлюза или Check Point.{where} Нажмите «Подключить» ещё раз. Если повторится, пришлите журнал (Диагностика → Открыть журнал).";
+        return $"Подключение остановлено: {minutes} мин. без ответа от шлюза или Check Point.{where} Нажмите «Подключить» ещё раз. Если повторится, пришлите журналы (Диагностика → Сохранить журналы).";
     }
 
     public static readonly FrozenDictionary<string, string> StageNotes = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -118,6 +118,7 @@ public static class StatusTexts
         ["IPSEC_TRANSPORT_LOST"] = "Соединение IPsec закрылось.",
         ["IPSEC_START_TIMEOUT"] = "Шлюз не подтвердил готовность IPsec вовремя.",
         ["IPSEC_CONTROL_INVALID"] = "IPsec вернул неподтверждённые данные. Подключение остановлено.",
+        ["IPSEC_REQUIRED"] = "Шлюз сейчас принимает подключение только через IPsec (код 205), а IPsec в версии для Windows пока не работает. Код не запрошен, официальный клиент Check Point не тронут.",
         ["TRANSPORT_PREFLIGHT_INVALID"] = "Не удалось определить способ подключения к шлюзу.",
         ["TRANSPORT_LOST"] = "Соединение потеряно. Для восстановления войдите снова.",
         ["SSLCertVerificationError"] = "Ошибка проверки сертификата шлюза.",

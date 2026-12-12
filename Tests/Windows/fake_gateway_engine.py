@@ -9,6 +9,7 @@ was typed. fake-mode.txt beside it picks the scenario:
   signin   the gateway check, login, SMS code, password, then a working tunnel
   silent   the gateway check starts and the gateway never answers
   rejected login and code, then the gateway refuses them with its own reason
+  ipsec    the gateway answers the transport check with 205: only IPsec, before any question
 
 The working tunnel is a real SOCKS5 server on 127.0.0.1:1090 with the worker's control
 endpoint, as the real engine has, so Router's browser routing (http_router.py) carries
@@ -172,6 +173,11 @@ def main():
     time.sleep(1)
     say({'stage': 'gateway_dns_verified'})
     time.sleep(1)
+    if mode == 'ipsec':
+        say({'stage': 'transport_preflight'})
+        time.sleep(1)
+        say({'stage': 'failed', 'code': 'IPSEC_REQUIRED', 'failed_phase': 'transport_preflight'})
+        return 1
     say({'request': 'username', 'prompt': 'Логин', 'site': 'vpn.corp.example', 'pin': 'ab', 'realm': 'otp', 'transport': 'ssl'})
     answer()
     time.sleep(1)

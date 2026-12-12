@@ -74,6 +74,41 @@ def dec(data, unscramble=True):
         return bytes(rev)
 
 
+def shape(value):
+    """What was sent, without the value: length, character kinds and stray spaces."""
+    if not isinstance(value, str):
+        return None
+    return {"length": len(value), "upper": sum(c.isupper() for c in value),
+            "lower": sum(c.islower() for c in value), "digits": sum(c.isdigit() for c in value),
+            "other": sum(not c.isalnum() for c in value), "outer_space": value != value.strip(),
+            "non_ascii": any(ord(c) > 127 for c in value)}
+
+
+def secret_shape(value):
+    """Of a code or password only what cannot help guess it; the length only for a code of digits."""
+    if not isinstance(value, str):
+        return None
+    digits = value.isdigit()
+    return {"empty": not value, "all_digits": digits, "length": len(value) if digits else None,
+            "outer_space": value != value.strip(), "non_ascii": any(ord(c) > 127 for c in value)}
+
+
+def trace(event, **fields):
+    import sys
+    for name in ("engine_log", "connection_trace"):
+        module = sys.modules.get(name)
+        if module is not None:
+            module.emit(event, **fields)
+
+
+def reply_words(message):
+    try:
+        from gateway_disconnect import diagnostic_words, AUTHENTICATION_WORDS
+    except ImportError:
+        return None
+    return diagnostic_words(message, AUTHENTICATION_WORDS)
+
+
 class AuthenticationRejected(Exception):
     """The gateway refused the credentials. Keeps the gateway's own code and message."""
     def __init__(self, code="", message=""):
@@ -129,6 +164,10 @@ class AuthHelper(object):
         rd = self._make_req_data()
         rd.update({"username":enc(self.login), "password":enc(self.pwd)})
         logger.info("Standard login")
+        option = self._logopt if isinstance(self._logopt, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", self._logopt) else None
+        trace("auth_request", type="UserPass", login_option=option, os_name=self.ctos[1], client_type=self.ctos[0],
+              factor_type=self.realm.get("factors", {}).get("0", {}).get("factor_type"),
+              login=shape(self.login), secret=secret_shape(self.pwd))
         body = CPRR({"CCCclientRequest":
               {"RequestHeader":{
                   "id":2,
@@ -144,6 +183,15 @@ class AuthHelper(object):
     def _extract_ac(self, url, body):
 
         rd = utils.do_ccc_request(url, data=body).find("ResponseData")
+        error_code = rd.get("error_code", "")
+        message = rd.get("error_message", "")
+        try:
+            message = dec(message) if message else rd.get("error_msg", "")
+        except ValueError:
+            message = ""
+        trace("gateway_auth_reply", authn_status=rd.get("authn_status"), is_authenticated=rd.get("is_authenticated"),
+              error_code=error_code if isinstance(error_code, str) and re.fullmatch(r"-?\d{1,9}", error_code) else None,
+              words=reply_words(message), has_prompt=bool(rd.get("prompt")), has_active_key=bool(rd.get("active_key")))
 
         if rd.get("authn_status") == "continue":
             self._factor_idx += 1
@@ -156,6 +204,8 @@ class AuthHelper(object):
             ui_func = self.ui.ask_str if "sms" == cft else self.ui.ask_pwd
             quser_input = ui_func(prompt)
             user_input = self.ui.wait_input([quser_input])[0]
+            trace("auth_request", type="MultiChallange", factor_index=self._factor_idx, factor_type=cft,
+                  secret=secret_shape(user_input))
 
             sid = rd.get("session_id")
             mcbody = CPRR(

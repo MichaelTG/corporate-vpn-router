@@ -62,7 +62,7 @@ internal sealed class DiagnosticsWindow : Form
 
         probe.Click += async (_, _) => await ProbeAsync().ConfigureAwait(true);
         report.Click += async (_, _) => await ReportAsync().ConfigureAwait(true);
-        var log = new Button { Text = "Открыть журнал", AutoSize = true, MinimumSize = new Size(140, 32) };
+        var log = new Button { Text = "Сохранить журналы", AutoSize = true, MinimumSize = new Size(140, 32) };
         log.Click += (_, _) => OpenLog();
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 14, 0, 0) };
         actions.Controls.AddRange([probe, report, log]);
@@ -266,12 +266,53 @@ internal sealed class DiagnosticsWindow : Form
 
     private void OpenLog()
     {
-        if (!File.Exists(services.Log.Path))
+        try
         {
-            services.Log.Write("router", "log opened");
+            var file = LogBundle.Create(services.Log.Path);
+            status.Text = "Журналы сохранены в «Загрузки»: " + Path.GetFileName(file);
+            Explorer.Select(file);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            status.Text = "Журналы сохранить не удалось: " + error.Message;
+        }
+    }
+}
+
+/// <summary>
+/// router.log (the window), engine.log (network, gateway, checks) and the last session state in
+/// one archive in Downloads: what to send when a connection fails. Neither log holds typed logins,
+/// codes or passwords.
+/// </summary>
+internal static class LogBundle
+{
+    public static string Create(string log)
+    {
+        var data = Path.GetDirectoryName(log)!;
+        var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        Directory.CreateDirectory(downloads);
+        // One archive, replaced on each save: Downloads does not fill up with copies.
+        var target = Path.Combine(downloads, "Router-журналы.zip");
+        File.Delete(target);
+        using var zip = System.IO.Compression.ZipFile.Open(target, System.IO.Compression.ZipArchiveMode.Create);
+        void Add(string file, string name)
+        {
+            if (!File.Exists(file))
+            {
+                return;
+            }
+
+            using var source = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var entry = zip.CreateEntry(name).Open();
+            source.CopyTo(entry);
         }
 
-        Explorer.Select(services.Log.Path);
+        Add(log + ".1", "router.previous.log");
+        Add(log, "router.log");
+        Add(Path.Combine(data, "engine.previous.log"), "engine.previous.log");
+        Add(Path.Combine(data, "engine.log"), "engine.log");
+        Add(Path.Combine(data, "ssl-status.json"), "ssl-status.json");
+        return target;
     }
 }
 

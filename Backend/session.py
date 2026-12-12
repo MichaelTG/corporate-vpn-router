@@ -17,14 +17,22 @@ STATE={}
 def status(stage, **values):
     STATE.update(stage=stage, **values)
     print(json.dumps({'stage':stage,**values}),flush=True)
+def trace(event, **fields):
+    """Diagnostic log, when this process has one; never values typed by the user."""
+    for name in ('engine_log', 'connection_trace'):
+        module = sys.modules.get(name)
+        if module is not None:
+            module.emit(event, **fields)
 def request(kind,prompt, **fields):
     # No idle persistent control socket waits alongside a human MFA prompt.
     close_control()
+    trace('engine_question', kind=kind, factor=fields.get('factor'), transport=fields.get('transport'))
     print(json.dumps({'request':kind,'prompt':str(prompt)[:300], **fields}),flush=True)
     line=sys.stdin.buffer.readline(8193)
     if not line or len(line)>8192: raise Refused('INPUT_CANCELLED')
     answer=json.loads(line)
     if not isinstance(answer,str): raise Refused('INPUT_CANCELLED')
+    trace('answer_received', kind=kind, factor=fields.get('factor'))
     return answer
 def factor_role(label):
     import re
@@ -348,13 +356,24 @@ async def dataplane(session, address, context, client, ranges):
 
 
 def main():
+    global anchor, status
     os.umask(0o077)
     # Only a separately signed private diagnostic candidate contains this marker.
     # Normal builds retain their existing network behavior and logging policy.
+    if SYSTEM.name == 'windows':
+        # Windows: engine.log beside router.log, always on, one file rotated by size.
+        import engine_log
+        engine_log.install(DATA, version=os.environ.get('ROUTER_VERSION', ''))
+        logged_status = status
+        def windows_status(stage, **values):
+            engine_log.set_stage(stage)
+            details = {key: values.get(key) for key in ('code', 'errno', 'failed_phase', 'server_code', 'server_words', 'socks_port')}
+            engine_log.emit('stage' if stage != 'failed' else 'session_failed', **details)
+            return logged_status(stage, **values)
+        status = windows_status
     if (ROOT.parent/'ConnectionDiagnostic.json').exists():
         import connection_trace, trust
         connection_trace.install(DATA/'Selective'/'ConnectionDiagnostics')
-        global anchor, status
         anchor = trust.anchor
         original_status = status
         def traced_status(stage, **values):
@@ -412,9 +431,16 @@ def main():
     if len(realms) != 1:
         raise Refused(('BROWSER_NOT_ADVERTISED' if not realms else 'BROWSER_REALM_AMBIGUOUS') if browser else 'EXPECTED_TWO_FACTOR_REALM_NOT_FOUND')
     realm = realms[0]
+    trace('realms', offered=len(session.gw_info.realms), matching=len(realms), wanted=factors,
+          realm=realm.get('id') if isinstance(realm.get('id'), str) else None,
+          labels=[str((v.get('custom_display_labels') or {}).get('password', ''))[:60]
+                  for _, v in sorted(realm.get('factors', {}).items())],
+          roles=[factor_role((v.get('custom_display_labels') or {}).get('password'))
+                 for _, v in sorted(realm.get('factors', {}).items())])
     from ipsec_session import select_transport, gateway_snapshot, run_ipsec
     status('transport_preflight')
     transport = select_transport(address, context, cfg, utils)
+    trace('transport_chosen', transport=transport)
     if transport == 'ipsec' and browser:
         raise Refused('IPSEC_BROWSER_UNSUPPORTED')
     from official_handoff import prepare

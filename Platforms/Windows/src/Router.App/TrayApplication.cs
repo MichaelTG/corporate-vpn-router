@@ -67,7 +67,7 @@ internal sealed class TrayApplication : ApplicationContext
         diagnose.DropDownItems.AddRange(
         [
             new ToolStripMenuItem("Окно диагностики…", null, (_, _) => ShowDiagnostics()),
-            new ToolStripMenuItem("Открыть журнал", null, (_, _) => OpenLog()),
+            new ToolStripMenuItem("Сохранить журналы", null, (_, _) => OpenLog()),
         ]);
         var maintenance = new ToolStripMenuItem("Обслуживание");
         maintenance.DropDownItems.AddRange(
@@ -230,12 +230,14 @@ internal sealed class TrayApplication : ApplicationContext
 
     private void OpenLog()
     {
-        if (!File.Exists(services.Log.Path))
+        try
         {
-            services.Log.Write("router", "log opened");
+            Explorer.Select(LogBundle.Create(services.Log.Path));
         }
-
-        Explorer.Select(services.Log.Path);
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            services.Log.Write("router", "logs not saved: " + error.GetType().Name);
+        }
     }
 
     private void WriteStatus() =>

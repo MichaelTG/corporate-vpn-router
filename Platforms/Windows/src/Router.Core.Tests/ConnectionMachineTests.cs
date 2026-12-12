@@ -98,6 +98,17 @@ public class ConnectionMachineTests
     }
 
     [Fact]
+    public void A_gateway_that_wants_ipsec_is_named_before_any_question()
+    {
+        machine.Begin();
+        Apply("""{"stage":"failed","code":"IPSEC_REQUIRED","failed_phase":"transport_preflight"}""");
+
+        Assert.Null(machine.Snapshot.Prompt);
+        Assert.Equal(ConnectionPhase.Failed, machine.Snapshot.Phase);
+        Assert.Contains("только через IPsec", machine.Snapshot.Note, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_empty_login_is_not_sent()
     {
         machine.Begin();

@@ -40,6 +40,10 @@ public sealed class PythonEngineLauncher : IEngineLauncher
         }
 
         info.Environment["PATH"] = Environment.SystemDirectory;
+        // For the first line of engine.log.
+        info.Environment["ROUTER_VERSION"] = System.Reflection.CustomAttributeExtensions
+            .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(System.Reflection.Assembly.GetEntryAssembly() ?? typeof(PythonEngineLauncher).Assembly)
+            ?.InformationalVersion ?? string.Empty;
     }
 
     public IEngineProcess Start(EngineStartOptions options)

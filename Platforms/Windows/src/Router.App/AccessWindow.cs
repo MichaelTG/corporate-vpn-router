@@ -767,7 +767,7 @@ internal sealed class AccessWindow : Form
         result.Output.Length > 0 ? result.Output
         : result.TimedOut ? "Не сохранено: Check Point не ответил за 2 минуты. Повторите сохранение."
         : result.Code == -1 && result.Error.Length == 0 ? "Не сохранено: движок Router не запустился. Переустановите Router."
-        : "Не сохранено: ошибка движка. Подробности в журнале (Диагностика → Открыть журнал).";
+        : "Не сохранено: ошибка движка. Подробности в журнале (Диагностика → Сохранить журналы).";
 
     private async Task SaveAsync()
     {

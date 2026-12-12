@@ -14,6 +14,7 @@ import signal
 import socket
 import struct
 import subprocess
+import sys
 import time
 
 from trust import Refused
@@ -48,8 +49,11 @@ def select_transport(address, context, cfg, utils):
     Empty cookie: no authentication or VPN session is created by this probe.
     Existing builds without the separately packaged bridge keep their behavior.
     """
-    if not BINARY.is_file():
+    bridge = BINARY.is_file() or BINARY.with_suffix('.exe').is_file()
+    if not bridge and os.name != 'nt':
         return 'ssl'
+    # Windows asks the gateway even without the bridge: a gateway that accepts only
+    # IPsec is reported before the code is typed and before the official client is touched.
     hello = utils.as_bytes(cfg.CPRR({'client_hello': {
         'client_version': 2, 'protocol_version': 2,
         'OM': {'ipaddr': '0.0.0.0', 'keep_address': 'false'},
@@ -64,7 +68,13 @@ def select_transport(address, context, cfg, utils):
     if reply.root() != 'disconnect':
         raise Refused('TRANSPORT_PREFLIGHT_INVALID')
     details = disconnect_details(reply)
+    for name in ('engine_log', 'connection_trace'):
+        module = sys.modules.get(name)
+        if module is not None:
+            module.emit('transport_check_reply', server_code=details['server_code'], server_words=details['server_words'])
     if details['server_code'] == 205:
+        if not bridge:
+            raise Refused('IPSEC_REQUIRED')
         return 'ipsec'
     # 201 is the expected refusal for an empty SSL session. Other explicit
     # responses retain the existing SSL path rather than retrying credentials.
