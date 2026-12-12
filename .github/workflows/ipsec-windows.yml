@@ -45,7 +45,12 @@ jobs:
       - name: Build cvr-ipsec.exe
         run: |
           cd "$(cat "$RUNNER_TEMP/ipsec-src/WORKSPACE")"
+          # The one Windows addition: take the packet socket handle Router passes.
+          patch -p1 < "$GITHUB_WORKSPACE/ThirdParty/ipsec-bridge/windows-bridge.patch"
           which nasm; "$PERL" -v | sed -n 2p
+          # tun's build script calls `cargo metadata` only to copy wintun.dll, which the
+          # bridge never loads; offline it must read the vendored sources.
+          export CARGO_NET_OFFLINE=true
           set +e
           cargo build --offline --locked --release -p cvr-ipsec --target x86_64-pc-windows-msvc 2>&1 | tee "$RUNNER_TEMP/ipsec-build.log"
           status=${PIPESTATUS[0]}

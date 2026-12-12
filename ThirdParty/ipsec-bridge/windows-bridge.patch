@@ -1,0 +1,35 @@
+diff -ru a/crates/snxcore/src/platform/windows.rs b/crates/snxcore/src/platform/windows.rs
+--- a/crates/snxcore/src/platform/windows.rs	2026-12-12 18:47:56
++++ b/crates/snxcore/src/platform/windows.rs	2026-12-12 18:47:56
+@@ -252,3 +252,20 @@
+         PathBuf::from(std::env::var("PROGRAMDATA").unwrap_or_else(|_| "C:\\ProgramData".to_owned())).join("snx-rs")
+     }
+ }
++
++// Router hands the bridge one end of a loopback UDP pair, each end connected only to the
++// other, as an inherited socket handle. Take ownership once; no TUN, route or DNS change.
++pub(crate) fn bridge_packet_socket() -> anyhow::Result<UdpSocket> {
++    use std::{
++        os::windows::io::FromRawSocket,
++        sync::atomic::{AtomicBool, Ordering},
++    };
++    static TAKEN: AtomicBool = AtomicBool::new(false);
++    anyhow::ensure!(!TAKEN.swap(true, Ordering::SeqCst), "Packet socket already taken");
++    let raw: u64 = std::env::var("CVR_PACKET_SOCKET")?.parse()?;
++    let sock = unsafe { std::net::UdpSocket::from_raw_socket(raw) };
++    let peer = sock.peer_addr()?;
++    anyhow::ensure!(peer.ip().is_loopback(), "Packet socket must be connected to loopback");
++    sock.set_nonblocking(true)?;
++    Ok(UdpSocket::from_std(sock)?)
++}
+diff -ru a/crates/snxcore/src/platform.rs b/crates/snxcore/src/platform.rs
+--- a/crates/snxcore/src/platform.rs	2026-12-12 18:47:56
++++ b/crates/snxcore/src/platform.rs	2026-12-12 18:47:56
+@@ -337,3 +337,7 @@
+ pub fn bridge_parent_id() -> u32 {
+     macos::bridge_parent_id()
+ }
++#[cfg(target_os = "windows")]
++pub(crate) fn bridge_packet_socket() -> anyhow::Result<tokio::net::UdpSocket> {
++    windows::bridge_packet_socket()
++}
