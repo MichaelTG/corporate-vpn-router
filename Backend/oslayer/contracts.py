@@ -135,8 +135,9 @@ class System(ABC):
 
     @abstractmethod
     def spawn_worker(self, argv: Sequence[str], env: Mapping[str, str],
-                     inherited: Sequence[Inherited], *, group: bool) -> subprocess.Popen:
-        """Start a child that inherits only ``inherited``; stdio goes to DEVNULL.
+                     inherited: Sequence[Inherited], *, group: bool, pipes: bool = False) -> subprocess.Popen:
+        """Start a child that inherits only ``inherited``; stdio goes to DEVNULL,
+        or stdin and stdout are pipes to this process when ``pipes`` is set.
 
         ``group`` puts the child in its own group so stop_worker can end the
         whole tree, as the SSL worker needs.

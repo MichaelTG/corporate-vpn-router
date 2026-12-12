@@ -367,7 +367,7 @@ class WindowsSystem(System):
     def close_inherited(self, value):
         socket.socket(fileno=value.native).close()
 
-    def spawn_worker(self, argv, env, inherited, *, group):
+    def spawn_worker(self, argv, env, inherited, *, group, pipes=False):
         startup = subprocess.STARTUPINFO()
         # Only the listed handles cross into the child, not every inheritable one.
         startup.lpAttributeList = {'handle_list': [i.native for i in inherited]}
@@ -376,8 +376,10 @@ class WindowsSystem(System):
         # Windows cannot start Python without SYSTEMROOT in the environment.
         environment.setdefault('SYSTEMROOT', os.environ.get('SYSTEMROOT', r'C:\Windows'))
         proc = subprocess.Popen([str(a) for a in argv], env=environment, close_fds=True,
-                                startupinfo=startup, creationflags=flags, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                startupinfo=startup, creationflags=flags,
+                                stdin=subprocess.PIPE if pipes else subprocess.DEVNULL,
+                                stdout=subprocess.PIPE if pipes else subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
         if group:
             job = JobObject()
             try:

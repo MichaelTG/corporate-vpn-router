@@ -22,7 +22,7 @@ from tls_policy import close_control, require_strict, tls_name
 from gateway_disconnect import disconnect_details, diagnostic_words
 
 ROOT = Path(__file__).resolve().parent
-BINARY = ROOT / 'cvr-ipsec'
+BINARY = ROOT / ('cvr-ipsec' + ('.exe' if os.name == 'nt' else ''))
 MAX_LINE = 1048576
 
 
@@ -49,7 +49,7 @@ def select_transport(address, context, cfg, utils):
     Empty cookie: no authentication or VPN session is created by this probe.
     Existing builds without the separately packaged bridge keep their behavior.
     """
-    bridge = BINARY.is_file() or BINARY.with_suffix('.exe').is_file()
+    bridge = BINARY.is_file()
     if not bridge and os.name != 'nt':
         return 'ssl'
     # Windows asks the gateway even without the bridge: a gateway that accepts only
@@ -129,10 +129,25 @@ def independent_prompt(snapshot, prompt):
 def run_ipsec(address, snapshot, username, realm, utils, cfg, adapter, request, status, state):
     """Bounded pipe protocol and packet relay; all cleanup runs on failure/cancel."""
     proc = None
-    parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
-    for endpoint in (parent, child):
-        endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
-        endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262144)
+    windows = os.name == 'nt'
+    system = None
+    if windows:
+        # Windows: the same loopback UDP pair the SSL worker uses (oslayer); the bridge
+        # inherits its end as a socket handle. Each end accepts datagrams only from the other.
+        import oslayer
+        system = oslayer.current()
+        channel = system.packet_channel()
+        # Closing our end asks the bridge to sign out and stop, as SIGTERM does on macOS.
+        lifeline = system.lifeline()
+        parent, child = channel.local, None
+        output_reader, output_writer = socket.socketpair()
+        output_reader.setblocking(False)
+    else:
+        channel = lifeline = output_reader = output_writer = None
+        parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        for endpoint in (parent, child):
+            endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
+            endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262144)
     parent.setblocking(False)
     selector = selectors.DefaultSelector()
     pending = {parent: deque(), adapter.dev.sock: deque()}
@@ -161,14 +176,49 @@ def run_ipsec(address, snapshot, username, realm, utils, cfg, adapter, request, 
 
     try:
         close_control()
-        proc = subprocess.Popen([str(BINARY)], pass_fds=(child.fileno(),),
-            env={'CVR_PACKET_FD': str(child.fileno())}, start_new_session=True,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if windows:
+            end, life = channel.child_end(), lifeline.child_end()
+            # A Job Object ends the bridge with the engine, as the parent watch does on macOS.
+            proc = system.spawn_worker([BINARY], {'CVR_PACKET_SOCKET': str(end.native),
+                                                  'CVR_LIFELINE': str(life.native)},
+                                       [end, life], group=True, pipes=True)
+        else:
+            proc = subprocess.Popen([str(BINARY)], pass_fds=(child.fileno(),),
+                env={'CVR_PACKET_FD': str(child.fileno())}, start_new_session=True,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         config = dict(address=address, gateway_response=snapshot.serialize(), username=username, realm=realm)
         proc.stdin.write((json.dumps(config) + '\n').encode()); proc.stdin.flush()
-        child.close()
-        os.set_blocking(proc.stdout.fileno(), False)
-        selector.register(proc.stdout, selectors.EVENT_READ)
+        if windows:
+            channel.release_child_end()
+            lifeline.release_child_end()
+            # select() on Windows waits only on sockets: a thread copies the bridge's
+            # stdout into a socket pair, and its end of file closes the pair.
+            def copy_output():
+                try:
+                    while True:
+                        chunk = proc.stdout.read1(65536)
+                        if not chunk:
+                            break
+                        output_writer.sendall(chunk)
+                except OSError:
+                    pass
+                finally:
+                    output_writer.close()
+            import threading
+            threading.Thread(target=copy_output, daemon=True).start()
+            output = output_reader
+            def read_output():
+                try:
+                    return output_reader.recv(65536)
+                except BlockingIOError:
+                    return None
+        else:
+            child.close()
+            os.set_blocking(proc.stdout.fileno(), False)
+            output = proc.stdout
+            def read_output():
+                return os.read(proc.stdout.fileno(), 65536)
+        selector.register(output, selectors.EVENT_READ)
         while True:
             now = time.monotonic()
             if not ready and now > deadline:
@@ -184,8 +234,10 @@ def run_ipsec(address, snapshot, username, realm, utils, cfg, adapter, request, 
             events = selector.select(0.1)
             for key, mask in events:
                 endpoint = key.fileobj
-                if endpoint is proc.stdout:
-                    chunk = os.read(proc.stdout.fileno(), 65536)
+                if endpoint is output:
+                    chunk = read_output()
+                    if chunk is None:
+                        continue
                     if not chunk:
                         raise Refused('IPSEC_TRANSPORT_LOST')
                     buffer += chunk
@@ -261,7 +313,12 @@ def run_ipsec(address, snapshot, username, realm, utils, cfg, adapter, request, 
                                 raise Refused('IPSEC_CONTROL_INVALID')
                 else:
                     if mask & selectors.EVENT_READ:
-                        packet = endpoint.recv(65536)
+                        try:
+                            packet = endpoint.recv(65536)
+                        except (BlockingIOError, ConnectionResetError):
+                            # Windows: a spurious wakeup, or ICMP after the bridge's end
+                            # closed; the bridge's exit is seen on its output.
+                            continue
                         if not configured:
                             raise Refused('IPSEC_CONTROL_INVALID')
                         outgoing = endpoint is adapter.dev.sock
@@ -295,14 +352,22 @@ def run_ipsec(address, snapshot, username, realm, utils, cfg, adapter, request, 
         # Close stdin first to release any pending RPC; stop only this owned process.
         if proc:
             proc.stdin.close()
-            if proc.poll() is None:
+            if windows:
+                # The bridge signs out and stops when its lifeline closes; the job ends it after 4 s.
+                lifeline.close()
+                system.stop_worker(proc, 4)
+            elif proc.poll() is None:
                 proc.terminate()
                 try:
                     proc.wait(timeout=4)
                 except subprocess.TimeoutExpired:
                     proc.kill(); proc.wait(timeout=3)
             proc.stdout.close()
-        selector.close(); parent.close(); child.close()
+        selector.close()
+        if windows:
+            channel.close(); lifeline.close(); output_reader.close()
+        else:
+            parent.close(); child.close()
         adapter.close()
         for sig, handler in old_handlers.items():
             signal.signal(sig, handler)

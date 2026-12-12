@@ -135,10 +135,11 @@ class DarwinSystem(System):
     def close_inherited(self, value):
         os.close(value.native)
 
-    def spawn_worker(self, argv, env, inherited, *, group):
+    def spawn_worker(self, argv, env, inherited, *, group, pipes=False):
+        stdio = subprocess.PIPE if pipes else subprocess.DEVNULL
         return subprocess.Popen(list(argv), pass_fds=tuple(i.native for i in inherited), env=dict(env),
-                                start_new_session=group, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                start_new_session=group, stdin=stdio,
+                                stdout=stdio, stderr=subprocess.DEVNULL)
 
     def stop_worker(self, proc, timeout):
         try:
