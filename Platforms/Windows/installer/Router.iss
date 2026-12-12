@@ -60,3 +60,77 @@ Filename: "{app}\Router.exe"; Parameters: "--restore-proxy"; Flags: runhidden wa
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\Engine"
 Type: filesandordirs; Name: "{app}\Runtime"
+
+[Code]
+// Router stays in the tray after its window is closed, so an update or removal would meet its
+// files in use («DeleteFile: код 5»). Setup asks the running copy to disconnect and exit, as
+// «Завершить» does; a copy that cannot be asked (0.2.12 and older) or does not answer is
+// stopped, together with the engine processes started from the program folder.
+const
+  EVENT_MODIFY_STATE = $0002;
+  RouterMutex = 'Local\Corporate VPN Router';
+  QuitEvent = 'Local\Corporate VPN Router quit';
+
+function OpenEvent(Access: Cardinal; Inherit: Boolean; Name: String): THandle;
+  external 'OpenEventW@kernel32.dll stdcall';
+function SetEvent(Handle: THandle): Boolean;
+  external 'SetEvent@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function WaitForRouterExit(Seconds: Integer): Boolean;
+var
+  Waited: Integer;
+begin
+  Waited := 0;
+  while CheckForMutexes(RouterMutex) and (Waited < Seconds * 10) do
+  begin
+    Sleep(100);
+    Waited := Waited + 1;
+  end;
+  Result := not CheckForMutexes(RouterMutex);
+end;
+
+procedure StopProgramFolderProcesses(Folder: String);
+var
+  Code: Integer;
+  Command: String;
+begin
+  StringChangeEx(Folder, '''', '''''', True);
+  Command := '-NoProfile -NonInteractive -Command "$f = ''' + Folder + '\''; ' +
+    'Get-Process | Where-Object { $_.Path -and $_.Name -notlike ''unins*'' -and $_.Path.StartsWith($f, [StringComparison]::OrdinalIgnoreCase) } | ' +
+    'Stop-Process -Force -ErrorAction SilentlyContinue"';
+  Exec(ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe'), Command, '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+procedure CloseRouter(Folder: String);
+var
+  Quit: THandle;
+begin
+  if CheckForMutexes(RouterMutex) then
+  begin
+    Quit := OpenEvent(EVENT_MODIFY_STATE, False, QuitEvent);
+    if Quit <> 0 then
+    begin
+      SetEvent(Quit);
+      CloseHandle(Quit);
+      WaitForRouterExit(15);
+    end;
+  end;
+  // Whatever is still running from the folder: an older Router, a stuck one, the engine.
+  StopProgramFolderProcesses(Folder);
+  WaitForRouterExit(5);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  CloseRouter(ExpandConstant('{app}'));
+  Result := '';
+end;
+
+// After «Удалить?» is confirmed and before [UninstallRun] puts the proxy setting back.
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+begin
+  if Step = usUninstall then
+    CloseRouter(ExpandConstant('{app}'));
+end;

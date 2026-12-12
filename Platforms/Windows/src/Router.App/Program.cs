@@ -52,12 +52,23 @@ internal static class Program
             showWindow: !arguments.Contains(Autostart.LoginArgument));
         var ui = SynchronizationContext.Current!;
         var waiter = ThreadPool.RegisterWaitForSingleObject(reopen, (_, _) => ui.Post(_ => tray.ShowWindow(), null), null, Timeout.Infinite, executeOnlyOnce: false);
+        // Setup sets it before an update or removal: disconnect, put the proxy back and exit.
+        using var quit = new EventWaitHandle(false, EventResetMode.AutoReset, QuitEvent);
+        var quitter = ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => ui.Post(_ =>
+        {
+            Log.Write("router", "closed by Setup");
+            tray.QuitForSetup();
+        }, null), null, Timeout.Infinite, executeOnlyOnce: true);
         Log.Write("router", "started " + Application.ProductVersion);
         Application.Run(tray);
         waiter.Unregister(null);
+        quitter.Unregister(null);
     }
 
     private const string ReopenEvent = @"Local\Corporate VPN Router · open";
+
+    /// <summary>The same name is in installer/Router.iss.</summary>
+    private const string QuitEvent = @"Local\Corporate VPN Router quit";
 
     private static void ShowRunningCopy()
     {

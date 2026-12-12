@@ -111,6 +111,9 @@ internal sealed class TrayApplication : ApplicationContext
         }
     }
 
+    /// <summary>Setup is about to replace or remove Router's files: exit without asking.</summary>
+    public void QuitForSetup() => Exit();
+
     /// <summary>Router was opened again: show its window.</summary>
     public void ShowWindow() => window.ShowAndActivate();
 

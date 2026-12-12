@@ -122,6 +122,9 @@ jobs:
   walkthrough:
     needs: [package]
     runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -131,6 +134,13 @@ jobs:
         with:
           name: CorporateVPNRouter-windows-x64-setup
           path: setup
+      # The release the user has installed now (0.2.12): the update is tested over it.
+      - uses: actions/download-artifact@v8
+        with:
+          name: CorporateVPNRouter-windows-x64-setup
+          path: previous
+          run-id: 48885171621
+          github-token: ${{ github.token }}
       - name: Screen of a laptop
         continue-on-error: true
         run: |
@@ -142,7 +152,8 @@ jobs:
       - name: Router as a person uses it
         run: |
           $setup = Get-ChildItem setup\CorporateVPNRouter-*-Setup.exe | Select-Object -First 1
-          python -B Tests/Windows/user_walkthrough.py $setup.FullName "${{ runner.temp }}\walkthrough\shots"
+          $previous = Get-ChildItem previous\CorporateVPNRouter-*-Setup.exe | Select-Object -First 1
+          python -B Tests/Windows/user_walkthrough.py $setup.FullName "${{ runner.temp }}\walkthrough\shots" $previous.FullName
       - name: Pictures of every step
         if: always()
         uses: actions/upload-artifact@v7

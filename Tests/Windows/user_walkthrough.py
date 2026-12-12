@@ -6,7 +6,11 @@ pointer and keyboard (pywinauto click_input and send_keys go through SendInput, 
 hand on the mouse does). After every step the whole screen is saved as a picture and
 the visible texts of Router's windows are written next to it.
 
-  python user_walkthrough.py SETUP.exe OUT_DIR
+  python user_walkthrough.py SETUP.exe OUT_DIR [PREVIOUS_SETUP.exe]
+
+With PREVIOUS_SETUP (the release the user has now) it also installs that version, signs
+in with it, leaves it connected in the tray and installs SETUP over it, as a person
+updating Router does.
 
 The gateway cannot be reached from CI. The first sign-in runs the real engine to show
 what a person sees then; the next ones put fake_gateway_engine.py in place of
@@ -15,11 +19,14 @@ Exit code 1 lists the problems found in OUT_DIR\\problems.txt.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
 import traceback
+import urllib.request
+import winreg
 from pathlib import Path
 
 from PIL import ImageGrab
@@ -31,6 +38,11 @@ sys.stderr.reconfigure(encoding='utf-8')
 SETUP = Path(sys.argv[1]).resolve()
 OUT = Path(sys.argv[2]).resolve()
 OUT.mkdir(parents=True, exist_ok=True)
+PREVIOUS = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
+DATA = Path(os.environ['LOCALAPPDATA']) / 'Corporate VPN Router'
+INTERNET = r'Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+RUN = r'Software\Microsoft\Windows\CurrentVersion\Run'
+EDGE = Path(os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)')) / 'Microsoft/Edge/Application/msedge.exe'
 APP = Path(os.environ['LOCALAPPDATA']) / 'Programs' / 'Corporate VPN Router'
 ENGINE = APP / 'Engine'
 START_MENU = Path(os.environ['APPDATA']) / 'Microsoft' / 'Windows' / 'Start Menu' / 'Programs' / 'Corporate VPN Router.lnk'
@@ -252,14 +264,46 @@ def table_rows():
 
 # --- Steps -----------------------------------------------------------------------------
 
-def install():
-    note('running ' + SETUP.name)
-    subprocess.Popen([str(SETUP)])
+def setup_problem_dialog():
+    """Setup's error box (a file it cannot replace, a failed step), if one is on screen."""
+    for top in desktop.windows():
+        try:
+            texts = ' '.join(e.window_text() for e in top.descendants() if e.window_text())
+        except Exception:
+            continue
+        if top.window_text() == 'Ошибка' or 'DeleteFile' in texts or 'Отказано в доступе' in texts:
+            return top, texts
+    return None, ''
+
+
+def run_setup(setup, label):
+    """The installer wizard clicked through as a person does. False if it stopped with an error."""
+    note(f'running {setup.name} ({label})')
+    process = subprocess.Popen([str(setup)])
     wizard = desktop.window(title_re='Установка.*Corporate VPN Router.*', control_type='Window')
     wizard.wait('visible', timeout=60)
-    for page in range(10):
+    for page in range(14):
         time.sleep(1.5)
-        shot(f'installer-page-{page + 1}')
+        error, texts = setup_problem_dialog()
+        if error is not None:
+            shot(f'{label}-setup-error')
+            problem(f'{label}: Setup stopped with an error: {texts[:300]}')
+            for element in error.descendants():
+                if 'Отменить установку' in element.window_text():
+                    element.click_input()
+                    break
+            for _ in range(8):
+                time.sleep(1.5)
+                for top in desktop.windows():
+                    if not top.window_text().startswith(('Установка', 'Выход')):
+                        continue
+                    for button in top.descendants(control_type='Button'):
+                        if button.window_text() in ('Да', 'Завершить', 'ОК', 'OK'):
+                            button.click_input()
+                            break
+            process.kill()
+            return False
+        shot(f'{label}-page-{page + 1}')
         accept = wizard.child_window(title_re='^Я принимаю.*', control_type='RadioButton')
         if accept.exists(timeout=0.5) and not accept.wrapper_object().is_selected():
             accept.wrapper_object().click_input()
@@ -270,15 +314,30 @@ def install():
             button = wizard.child_window(title_re=f'.*{name}.*', control_type='Button')
             if button.exists(timeout=0.5) and button.wrapper_object().is_enabled():
                 button.wrapper_object().click_input()
-                note(f'installer: «{name}»')
+                note(f'{label}: «{name}»')
                 pressed = name
                 break
         if pressed == 'Завершить':
             break
         if not wizard.exists(timeout=1):
             break
+    try:
+        process.wait(60)
+    except subprocess.TimeoutExpired:
+        problem(f'{label}: Setup did not finish')
+        shot(f'{label}-setup-stuck')
+        process.kill()
+        return False
+    if process.returncode != 0:
+        problem(f'{label}: Setup exited with {process.returncode}')
     if not (APP / 'Router.exe').exists():
-        problem('Router.exe is not installed')
+        problem(f'{label}: Router.exe is not installed')
+        return False
+    return True
+
+
+def install():
+    run_setup(SETUP, 'install')
 
 
 def first_window():
@@ -483,6 +542,8 @@ def sign_in():
     else:
         boxes[0].click_input()
     type_text('Pa ss"1')
+    # Saved for the next sign-in, as most people do.
+    click(MAIN, 'Сохранить пароль в диспетчере учётных данных Windows', 'CheckBox')
     shot('signin-password-typed')
     check_main('password typed')
     click(MAIN, 'Продолжить')
@@ -495,9 +556,8 @@ def sign_in():
     note(f'the gateway got {len(got)} answers')
     if got != ['ivanov', '123456', 'Pa ss"1']:
         problem('the gateway did not get exactly what was typed: ' + json.dumps(['*' if i else v for i, v in enumerate(got)], ensure_ascii=False) + f' ({len(got)} answers)')
-    click(MAIN, 'Отключить рабочий туннель')
-    until(lambda: primary() == 'Подключить', '«Подключить» after disconnect', 20)
-    shot('signin-disconnected')
+    browser_through_tunnel('signin')
+    disconnect('signin')
     check_main('disconnected')
 
 
@@ -531,6 +591,519 @@ def reopen_and_tray():
         note('tray: ' + repr(error))
 
 
+# --- What a person checks besides the windows: the browser, the tray, updates ---------
+
+def registry(key, name):
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as opened:
+            return winreg.QueryValueEx(opened, name)[0]
+    except FileNotFoundError:
+        return None
+
+
+ORIGINAL_PROXY = registry(INTERNET, 'AutoConfigURL')
+
+
+def router_running():
+    out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq Router.exe', '/FO', 'CSV', '/NH'], capture_output=True, text=True, errors='replace').stdout
+    return 'Router.exe' in out
+
+
+def check_proxy_restored(step):
+    until(lambda: registry(INTERNET, 'AutoConfigURL') == ORIGINAL_PROXY, f'the browser proxy setting put back ({step})', 15)
+    current = registry(INTERNET, 'AutoConfigURL')
+    note(f'{step}: browser proxy setting {current!r}')
+
+
+def direct_opener():
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def browser_through_tunnel(step):
+    """While connected: Windows sends the work sites to Router, and a real browser opens one."""
+    pac_url = registry(INTERNET, 'AutoConfigURL')
+    note(f'{step}: browser proxy setting {pac_url!r}')
+    if not pac_url or '127.0.0.1' not in pac_url:
+        problem(f'{step}: Windows does not send browsers to Router while connected')
+        return
+    try:
+        pac = direct_opener().open(pac_url, timeout=10).read().decode('utf-8', 'replace')
+    except Exception as error:
+        problem(f'{step}: the proxy script does not open: {error!r}')
+        return
+    match = re.search(r'PROXY 127\.0\.0\.1:(\d+)', pac)
+    if not match or 'grafana.corp.example' not in pac and 'corp.example' not in pac:
+        problem(f'{step}: the proxy script has no work sites')
+        return
+    proxy = urllib.request.build_opener(urllib.request.ProxyHandler({'http': f'http://127.0.0.1:{match.group(1)}'}))
+    body = ''
+    deadline = time.time() + 20
+    while time.time() < deadline and 'Router tunnel OK' not in body:
+        try:
+            body = proxy.open('http://grafana.corp.example/', timeout=10).read().decode('utf-8', 'replace')
+        except Exception as error:
+            body = repr(error)
+            time.sleep(1)
+    note(f'{step}: grafana.corp.example through Router: {body[:120]!r}')
+    if 'Router tunnel OK' not in body:
+        problem(f'{step}: a work site does not open through the tunnel: {body[:200]}')
+    if not EDGE.exists():
+        note('Edge is not installed here')
+        return
+    profile = OUT / f'edge-profile-{step}'
+    edge = subprocess.Popen([str(EDGE), '--no-first-run', '--no-default-browser-check', '--disable-sync',
+                             f'--user-data-dir={profile}', '--new-window', 'http://grafana.corp.example/'])
+    try:
+        seen = until(lambda: any('Router tunnel OK' in w.window_text() for w in desktop.windows()),
+                     'the work site in Edge', 40)
+        time.sleep(2)
+        shot(f'{step}-edge-work-site')
+        if seen:
+            note(f'{step}: Edge opened grafana.corp.example through the tunnel')
+    finally:
+        subprocess.run(['taskkill', '/PID', str(edge.pid), '/T', '/F'], capture_output=True)
+        time.sleep(1)
+
+
+def router_stopped_serving(step):
+    try:
+        urllib.request.build_opener(urllib.request.ProxyHandler({'http': 'http://127.0.0.1:1091'})).open('http://grafana.corp.example/', timeout=5)
+        problem(f'{step}: Router still carries work traffic after disconnect')
+    except Exception:
+        pass
+
+
+def code_then(password=None, remember=False):
+    """Answers the code question and, when given, the password question."""
+    until(lambda: has_text(MAIN, 'Шлюз ждёт вашего ответа') and edit_boxes(MAIN, secret=True), 'the code question with a field', 30)
+    shot('code-asked')
+    check_main('code asked')
+    front(MAIN)
+    boxes = edit_boxes(MAIN, secret=True)
+    if boxes:
+        boxes[0].click_input()
+    type_text('123456')
+    press('{ENTER}')
+    if password is None:
+        return
+    until(lambda: has_text(MAIN, 'Рабочий пароль'), 'the password question', 30)
+    front(MAIN)
+    boxes = edit_boxes(MAIN, secret=True)
+    if boxes:
+        boxes[0].click_input()
+    type_text(password)
+    if remember:
+        click(MAIN, 'Сохранить пароль в диспетчере учётных данных Windows', 'CheckBox')
+    shot('password-typed')
+    check_main('password typed')
+    click(MAIN, 'Продолжить')
+
+
+def replies():
+    path = ENGINE / 'fake-replies.txt'
+    return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()] if path.exists() else []
+
+
+def connected(step):
+    ok = until(lambda: primary() == 'Отключить рабочий туннель', f'the connected state ({step})', 40)
+    time.sleep(2)
+    shot(f'{step}-connected')
+    check_main(step)
+    return ok
+
+
+def disconnect(step):
+    click(MAIN, 'Отключить рабочий туннель')
+    until(lambda: primary() == 'Подключить', f'«Подключить» after disconnect ({step})', 20)
+    shot(f'{step}-disconnected')
+    check_proxy_restored(step)
+    router_stopped_serving(step)
+
+
+def version_shown():
+    return next((text for text in main_texts() if text.startswith('· v')), '?')
+
+
+# --- Steps added after a person found what the first walkthrough missed ---------------
+
+def sign_in_methods():
+    """Both ways to sign in can be chosen, and the window keeps its buttons."""
+    click(MAIN, 'Ключ доступа в браузере', 'RadioButton')
+    time.sleep(1)
+    shot('method-browser-key')
+    check_main('browser key chosen')
+    if not has_text(MAIN, 'Войти с кодом и паролем'):
+        problem('the browser-key method does not offer «Войти с кодом и паролем»')
+    click(MAIN, 'Код + пароль', 'RadioButton')
+    time.sleep(1)
+    shot('method-code-password')
+    check_main('code and password chosen')
+    if not edit_boxes(MAIN, secret=False):
+        problem('no login field after going back to «Код + пароль»')
+
+
+def sign_in_saved_password():
+    """The password saved last time answers the gateway; only the code is typed."""
+    use_fake_engine('signin')
+    click(MAIN, 'Подключить')
+    code_then()
+    if connected('saved-password'):
+        got = replies()
+        note(f'the gateway got {len(got)} answers with the saved password')
+        if got != ['ivanov', '123456', 'Pa ss"1']:
+            problem('the saved password was not sent as saved: ' + json.dumps(['*' if i else v for i, v in enumerate(got)], ensure_ascii=False))
+    browser_through_tunnel('saved-password')
+    # Closing the window leaves the tunnel up; opening Router again shows it.
+    close(MAIN)
+    time.sleep(2)
+    shot('connected-window-closed')
+    if not router_running():
+        problem('Router quit when its window was closed while connected')
+    os.startfile(str(START_MENU))
+    window(MAIN, timeout=20)
+    time.sleep(1.5)
+    shot('connected-reopened')
+    if primary() != 'Отключить рабочий туннель':
+        problem('the reopened window does not show the running tunnel')
+    disconnect('saved-password')
+
+
+def change_login():
+    click(MAIN, 'Изменить')
+    time.sleep(1)
+    shot('login-change')
+    boxes = edit_boxes(MAIN, secret=False)
+    if not boxes:
+        problem('«Изменить» shows no login field')
+        return
+    boxes[0].click_input()
+    press('^a{BACKSPACE}')
+    type_text('petrov')
+    use_fake_engine('signin')
+    click(MAIN, 'Подключить')
+    until(lambda: has_text(MAIN, 'Шлюз ждёт вашего ответа'), 'the code question for the new login', 30)
+    shot('login-changed-code-asked')
+    got = replies()
+    if got[:1] != ['petrov']:
+        problem('the gateway did not get the changed login: ' + json.dumps(got[:1], ensure_ascii=False))
+    click(MAIN, 'Отменить вход')
+    until(lambda: primary() == 'Подключить', '«Подключить» after cancelling', 15)
+    shot('login-change-cancelled')
+    check_main('login change cancelled')
+
+
+def forget_password():
+    click(MAIN, 'Забыть пароль')
+    time.sleep(1)
+    shot('password-forgotten')
+    note('after «Забыть пароль»: ' + json.dumps(main_texts()[:12], ensure_ascii=False))
+    use_fake_engine('signin')
+    if edit_boxes(MAIN, secret=False):
+        type_login('ivanov')
+    click(MAIN, 'Подключить')
+    code_then('Pa ss"1')
+    if connected('after-forget'):
+        if len(replies()) != 3:
+            problem('the gateway answers after «Забыть пароль» are wrong')
+    disconnect('after-forget')
+
+
+def tray_icon():
+    """Router's icon next to the clock, as a person finds it (under ^ if Windows hid it)."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Control Panel\NotifyIconSettings') as root:
+            for index in range(winreg.QueryInfoKey(root)[0]):
+                name = winreg.EnumKey(root, index)
+                with winreg.OpenKey(root, name, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as item:
+                    try:
+                        path = winreg.QueryValueEx(item, 'ExecutablePath')[0]
+                    except FileNotFoundError:
+                        continue
+                    if path.lower().endswith('router.exe'):
+                        winreg.SetValueEx(item, 'IsPromoted', 0, winreg.REG_DWORD, 1)
+    except OSError:
+        pass
+    time.sleep(1)
+
+    def router_buttons(top):
+        return [b for b in top.descendants(control_type='Button') if shown(b) and ('Router' in b.window_text() or 'Подключ' in b.window_text() or 'Отключ' in b.window_text())]
+
+    for top in desktop.windows(class_name='Shell_TrayWnd'):
+        found = router_buttons(top)
+        if found:
+            return found[0]
+    for top in desktop.windows(class_name='Shell_TrayWnd'):
+        for button in top.descendants(control_type='Button'):
+            label = button.window_text().lower()
+            if 'hidden' in label or 'скрыт' in label or 'show more' in label:
+                button.click_input()
+                time.sleep(1.5)
+                for popup in desktop.windows():
+                    found = router_buttons(popup)
+                    if found:
+                        return found[0]
+    return None
+
+
+def menu_item(name, timeout=5):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for top in desktop.windows():
+            try:
+                for item in top.descendants(control_type='MenuItem'):
+                    if item.window_text() == name and shown(item):
+                        return item
+            except Exception:
+                continue
+        time.sleep(0.3)
+    return None
+
+
+def tray_menu(*path, picture=None):
+    icon = tray_icon()
+    if icon is None:
+        shot('tray-icon-missing')
+        problem('Router\'s icon is not next to the clock')
+        return False
+    icon.click_input(button='right')
+    time.sleep(1.5)
+    if picture:
+        shot(picture)
+    for name in path:
+        item = menu_item(name)
+        if item is None:
+            shot('tray-menu-missing-' + name)
+            problem(f'the tray menu has no «{name}»')
+            press('{ESC}{ESC}')
+            return False
+        item.click_input()
+        note('tray menu: «' + name + '»')
+        time.sleep(1.2)
+    return True
+
+
+def tray():
+    close(MAIN)
+    icon = tray_icon()
+    if icon is None:
+        shot('tray-icon-missing')
+        problem('Router\'s icon is not next to the clock')
+        return
+    note('tray icon: ' + icon.window_text())
+    icon.click_input()
+    if until(lambda: desktop.window(title=MAIN, control_type='Window').exists(timeout=0.2), 'the window after clicking the tray icon', 10):
+        shot('tray-left-click-opens-window')
+    close(MAIN)
+    tray_menu(picture='tray-menu')
+    for name in ('Открыть Router', 'Доступы…', 'Диагностика', 'Обслуживание', 'Завершить', 'Звук при подключении'):
+        if menu_item(name, 1) is None:
+            problem(f'the tray menu has no «{name}»')
+    press('{ESC}')
+    time.sleep(0.5)
+    if tray_menu('Открыть Router'):
+        window(MAIN)
+        shot('tray-open-router')
+        close(MAIN)
+    if tray_menu('Доступы…'):
+        window(ACCESS)
+        time.sleep(1)
+        shot('tray-access')
+        close(ACCESS)
+    if tray_menu('Диагностика', 'Окно диагностики…'):
+        window(DIAGNOSTICS)
+        time.sleep(1)
+        shot('tray-diagnostics')
+        close(DIAGNOSTICS)
+    if tray_menu('Диагностика', 'Открыть журнал'):
+        time.sleep(3)
+        shot('tray-log')
+        close_explorer()
+    if tray_menu('Звук при подключении'):
+        tray_menu(picture='tray-sound-toggled')
+        press('{ESC}')
+        tray_menu('Звук при подключении')
+    if tray_menu('Обслуживание', 'Запускать при входе в Windows'):
+        value = registry(RUN, 'Corporate VPN Router')
+        note(f'autostart value: {value!r}')
+        if not value or 'Router.exe' not in value or '--login' not in value:
+            problem('«Запускать при входе в Windows» did not turn autostart on')
+        tray_menu('Обслуживание', picture='tray-autostart-on')
+        press('{ESC}{ESC}')
+        login_command = value
+    else:
+        login_command = None
+    if tray_menu('Завершить'):
+        if not until(lambda: not router_running(), 'Router to quit from the tray menu', 15):
+            shot('tray-quit-failed')
+        else:
+            shot('tray-quit')
+        check_proxy_restored('quit from tray')
+    # What happens at the next Windows sign-in: Router starts quietly in the tray.
+    if login_command:
+        subprocess.Popen(login_command)
+        until(router_running, 'Router started at sign-in', 20)
+        time.sleep(5)
+        shot('started-at-sign-in')
+        if desktop.window(title=MAIN, control_type='Window').exists(timeout=1):
+            problem('Router started at sign-in shows its window instead of staying in the tray')
+        if tray_icon() is None:
+            problem('Router started at sign-in has no tray icon')
+        if tray_menu('Обслуживание', 'Запускать при входе в Windows'):
+            if registry(RUN, 'Corporate VPN Router'):
+                problem('autostart stayed on after turning it off')
+    else:
+        subprocess.Popen([str(APP / 'Router.exe')])
+    os.startfile(str(START_MENU))
+    window(MAIN, timeout=20)
+    time.sleep(1.5)
+    shot('reopened-after-tray')
+    check_main('reopened after tray')
+
+
+def reinstall_over_connected():
+    """The same Setup run again while Router is connected in the tray."""
+    use_fake_engine('signin')
+    click(MAIN, 'Подключить')
+    code_then()
+    connected('before-reinstall')
+    close(MAIN)
+    if run_setup(SETUP, 'reinstall'):
+        window(MAIN, timeout=60)
+        time.sleep(2)
+        shot('reinstalled')
+        check_main('reinstalled')
+        check_proxy_restored('reinstall')
+        log = (DATA / 'router.log').read_text(encoding='utf-8', errors='replace')
+        if 'closed by Setup' not in log:
+            problem('Setup did not ask the running Router to close')
+
+
+def uninstall_dialogs(label, timeout=90):
+    """Clicks through the uninstaller's questions; returns when it is done."""
+    deadline = time.time() + timeout
+    answered = set()
+    while time.time() < deadline:
+        time.sleep(1)
+        error, texts = setup_problem_dialog()
+        if error is not None:
+            shot(f'{label}-error')
+            problem(f'{label}: the uninstaller stopped with an error: {texts[:300]}')
+            return False
+        for top in desktop.windows():
+            title = top.window_text()
+            if not title.startswith(('Деинсталляция', 'Удаление')):
+                continue
+            for button in top.descendants(control_type='Button'):
+                if button.window_text() in ('Да', 'ОК', 'OK') and shown(button):
+                    shot(f'{label}-{len(answered) + 1}')
+                    button.click_input()
+                    answered.add(button.window_text())
+                    note(f'{label}: «{button.window_text()}»')
+                    time.sleep(1)
+                    break
+        if 'ОК' in answered or 'OK' in answered:
+            return True
+    problem(f'{label}: the uninstaller did not finish within {timeout} s')
+    shot(f'{label}-stuck')
+    return False
+
+
+def check_uninstalled(label):
+    until(lambda: not (APP / 'Router.exe').exists(), f'Router.exe removed ({label})', 30)
+    if router_running():
+        problem(f'{label}: Router is still running after removal')
+    if START_MENU.exists():
+        problem(f'{label}: the Start menu item is still there')
+    if registry(RUN, 'Corporate VPN Router'):
+        problem(f'{label}: autostart is still on')
+    check_proxy_restored(label)
+    if not (DATA / 'work-sites.json').exists():
+        problem(f'{label}: the user\'s access list was deleted')
+
+
+def uninstall_from_tray():
+    close(MAIN)
+    if not tray_menu('Обслуживание', 'Удалить Router…'):
+        return
+    for _ in range(20):
+        buttons = [b for top in desktop.windows() for b in top.descendants(control_type='Button') if b.window_text() == 'Удалить' and shown(b)]
+        if buttons:
+            shot('uninstall-confirm')
+            buttons[0].click_input()
+            break
+        time.sleep(0.5)
+    else:
+        problem('«Удалить Router…» asked nothing')
+        return
+    uninstall_dialogs('uninstall-from-tray')
+    check_uninstalled('uninstall from tray')
+    shot('uninstalled')
+
+
+def previous_version_connected():
+    """The release the user has now: installed, signed in and left connected in the tray."""
+    if PREVIOUS is None:
+        note('no previous release given')
+        return
+    if not run_setup(PREVIOUS, 'previous'):
+        return
+    window(MAIN, timeout=60)
+    time.sleep(2)
+    shot('previous-version')
+    note('previous version shows ' + version_shown())
+    use_fake_engine('signin')
+    if edit_boxes(MAIN, secret=False):
+        type_login('ivanov')
+    click(MAIN, 'Подключить')
+    code_then('Pa ss"1')
+    connected('previous-version')
+    close(MAIN)
+
+
+def update_over_previous():
+    """Setup of this build over the connected previous release, as the user ran it."""
+    if PREVIOUS is None:
+        return
+    if not run_setup(SETUP, 'update'):
+        return
+    window(MAIN, timeout=60)
+    time.sleep(2)
+    shot('updated')
+    check_main('updated')
+    shown_version = version_shown()
+    note('after the update the window shows ' + shown_version)
+    expected = re.search(r'CorporateVPNRouter-(.+)-Setup', SETUP.name)
+    if expected and expected.group(1) not in shown_version:
+        problem(f'after the update Router shows {shown_version}, not {expected.group(1)}')
+    check_proxy_restored('update')
+    click(MAIN, 'Доступы…')
+    window(ACCESS)
+    time.sleep(1.5)
+    shot('updated-access')
+    if not table_rows():
+        problem('the access list is empty after the update')
+    close(ACCESS)
+    use_fake_engine('signin')
+    click(MAIN, 'Подключить')
+    code_then('Pa ss"1')
+    connected('after-update')
+    browser_through_tunnel('after-update')
+    disconnect('after-update')
+
+
+def uninstall_while_running():
+    """«Параметры → Приложения → Удалить» while Router runs in the tray."""
+    close(MAIN)
+    uninstaller = APP / 'unins000.exe'
+    if not uninstaller.exists():
+        problem('unins000.exe is missing')
+        return
+    subprocess.Popen([str(uninstaller)])
+    uninstall_dialogs('uninstall-running')
+    check_uninstalled('uninstall while running')
+    shot('uninstalled-while-running')
+
+
 def write_rules(path):
     def rule(domain, scope='exact', alias=None, tcp=None):
         item = {'domain': domain, 'scope': scope, 'tcp': tcp or '*'}
@@ -560,8 +1133,10 @@ def main():
     downloads = Path(os.environ['USERPROFILE']) / 'Downloads'
     downloads.mkdir(exist_ok=True)
     rules = write_rules(downloads / 'Router-мой-набор.json')
-    steps = [install, first_window, access_by_hand, lambda: access_import(rules), access_save_and_reopen,
-             diagnostics, real_engine, silent_gateway, sign_in, reopen_and_tray]
+    steps = [install, first_window, sign_in_methods, access_by_hand, lambda: access_import(rules),
+             access_save_and_reopen, diagnostics, real_engine, silent_gateway, sign_in,
+             sign_in_saved_password, change_login, tray, reinstall_over_connected, forget_password,
+             uninstall_from_tray, previous_version_connected, update_over_previous, uninstall_while_running]
     for step in steps:
         name = getattr(step, '__name__', 'step')
         note('--- ' + name)
