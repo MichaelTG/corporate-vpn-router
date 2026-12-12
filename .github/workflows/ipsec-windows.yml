@@ -1,0 +1,53 @@
+name: IPsec bridge for Windows
+
+on:
+  push:
+    branches: [tmp/windows-0.2.2-check]
+    paths:
+      - 'ThirdParty/ipsec-bridge/**'
+      - 'scripts/assemble-ipsec-source.py'
+      - '.github/workflows/ipsec-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Source of the macOS bridge (published release archive, hash from docs/releases/0.3.19.json)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ipsec-download"
+          gh release download v0.3.19-ipsec-test -R GeoKhv/corporate-vpn-router \
+            -p 'Corporate-VPN-Router-0.3.19-IPsec-source.zip' -D "$RUNNER_TEMP/ipsec-download"
+      - name: Assemble the workspace with the current bridge files
+        run: python -B scripts/assemble-ipsec-source.py "$RUNNER_TEMP/ipsec-download/Corporate-VPN-Router-0.3.19-IPsec-source.zip" "$RUNNER_TEMP/ipsec-src"
+      - name: Rust
+        run: |
+          rustup show
+          rustup target add x86_64-pc-windows-msvc
+      - name: Build cvr-ipsec.exe
+        run: |
+          cd "$(cat "$RUNNER_TEMP/ipsec-src/WORKSPACE")"
+          set +e
+          cargo build --offline --locked --release -p cvr-ipsec --target x86_64-pc-windows-msvc 2>&1 | tee "$RUNNER_TEMP/ipsec-build.log"
+          status=${PIPESTATUS[0]}
+          echo "---- errors ----"
+          grep -E "^(error|warning: unused)" -A6 "$RUNNER_TEMP/ipsec-build.log" | head -400
+          exit $status
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ipsec-build-log
+          path: ${{ runner.temp }}/ipsec-build.log
+          if-no-files-found: warn
