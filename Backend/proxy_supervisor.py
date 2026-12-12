@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT))
 from policy_control import SOCKS_CONTROL
 from sites import approved, gate
 from horizon_routes import saved_brokers
+import engine_log
 import oslayer
 
 
@@ -62,7 +63,10 @@ def main():
                     raise ValueError('Unapproved TCP rules')
             new = gate(cfg, os.environ.get('CVR_RDP_HOST'))
             previous_bytes = snapshot
-        except (KeyError, ValueError, TypeError, OSError, subprocess.SubprocessError):
+        except (KeyError, ValueError, TypeError, OSError, subprocess.SubprocessError) as error:
+            if current is not None or child is None:
+                engine_log.emit('socks_policy_refused', error=type(error).__name__, errno=getattr(error, 'errno', None),
+                                winerror=getattr(error, 'winerror', None), detail=str(error)[:120] if isinstance(error, ValueError) else None)
             stop_child()
             current = None
             return False
@@ -71,6 +75,7 @@ def main():
             env = dict(os.environ, CVR_DOMAINS=new[0], CVR_PORTS=new[1])
             child = system.spawn_worker([ROOT / ('ocproxy' + system.exe_suffix), '-D', '127.0.0.1:%d' % port],
                                         env, (packet,), group=False)
+            engine_log.emit('socks_worker_started', pid=child.pid, port=port)
             current = new
         return True
 
@@ -110,6 +115,8 @@ def main():
                     except (OSError, subprocess.TimeoutExpired):
                         pass
     finally:
+        if child is not None and child.poll() is not None:
+            engine_log.emit('socks_worker_exited', pid=child.pid, code=child.returncode)
         control.close()
         stop_child()
         lifetime.close()
@@ -117,4 +124,15 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if oslayer.current().name == 'windows':
+        # engine.log is the Windows engine's journal; macOS keeps its own diagnostics.
+        engine_log.attach(oslayer.current().data_dir, 'socks')
+    try:
+        main()
+    except BaseException as error:
+        if not isinstance(error, SystemExit):
+            import traceback
+            where = [f'{Path(f.filename).name}:{f.lineno}:{f.name}' for f in traceback.extract_tb(error.__traceback__)[-4:]]
+            engine_log.emit('socks_supervisor_failed', error=type(error).__name__, errno=getattr(error, 'errno', None),
+                            winerror=getattr(error, 'winerror', None), where=where)
+        raise

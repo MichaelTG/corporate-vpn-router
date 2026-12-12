@@ -60,6 +60,13 @@ def emit(event, **fields):
             pass  # A full disk or a locked file never stops the connection.
 
 
+def attach(directory, stage):
+    """A helper process (the SOCKS supervisor) adds its lines to the engine's log: no rotation, no hooks."""
+    global _path
+    _path = Path(directory) / 'engine.log'
+    _stage.set(stage)
+
+
 def set_stage(value):
     _stage.set(value)
 
