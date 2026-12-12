@@ -831,18 +831,20 @@ def gateway_wants_ipsec():
 
 
 def sign_in_over_ipsec():
-    """The gateway accepts only IPsec and the module is installed: the same questions, then the tunnel."""
+    """The gateway accepts only IPsec and the module is installed: the same questions, then the tunnel.
+    As on macOS (Sources/MenuComponents.swift), a password saved for SSL does not answer an
+    IPsec question, so it is typed here."""
     use_fake_engine('ipsec_signin')
     click(MAIN, 'Подключить')
     if until(lambda: has_text(MAIN, 'Шлюз IPsec проверен'), 'the IPsec gateway check', 30):
         shot('ipsec-gateway-verified')
         check_main('IPsec gateway verified')
-    code_then()
+    code_then('Pa ss"1')
     if connected('ipsec'):
         got = replies()
         note(f'the gateway got {len(got)} answers over IPsec')
         if got != ['ivanov', '123456', 'Pa ss"1']:
-            problem('over IPsec the gateway did not get exactly what was typed and saved: '
+            problem('over IPsec the gateway did not get exactly what was typed: '
                     + json.dumps(['*' if i else v for i, v in enumerate(got)], ensure_ascii=False))
     browser_through_tunnel('ipsec')
     disconnect('ipsec')
