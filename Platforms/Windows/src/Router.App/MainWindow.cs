@@ -177,7 +177,12 @@ internal sealed class MainWindow : Form
             WindowState = FormWindowState.Normal;
         }
 
+        // Started from Setup's «Запустить», from Explorer or opened again: Windows may keep a
+        // new window behind the one in front. Raised above it once, then an ordinary window.
+        TopMost = true;
+        TopMost = false;
         Activate();
+        BringToFront();
     }
 
     /// <summary>«Подключить» from the window or the menu.</summary>

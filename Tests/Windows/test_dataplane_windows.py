@@ -111,6 +111,7 @@ class WindowsTunnel(unittest.TestCase):
         def status(stage, **values):
             session.STATE.update(stage=stage, **values)
             stages.append(stage)
+            print('stage', stage, {key: value for key, value in values.items() if key != 'counters'}, flush=True)
             if stage == 'connected':
                 # Stay connected a while, as a person does, then press «Отключить».
                 asyncio.get_running_loop().call_later(6, stops[0])

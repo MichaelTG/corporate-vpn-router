@@ -17,6 +17,11 @@ STATE={}
 def status(stage, **values):
     STATE.update(stage=stage, **values)
     print(json.dumps({'stage':stage,**values}),flush=True)
+def error_place(error):
+    """Where an error was raised: file, line and function of the last frames. Code only, no values."""
+    import traceback
+    frames = traceback.extract_tb(error.__traceback__)[-4:] if error is not None else []
+    return [f'{Path(frame.filename).name}:{frame.lineno}:{frame.name}' for frame in frames]
 def trace(event, **fields):
     """Diagnostic log, when this process has one; never values typed by the user."""
     for name in ('engine_log', 'connection_trace'):
@@ -268,6 +273,8 @@ async def dataplane(session, address, context, client, ranges):
     SYSTEM.on_stop(loop, signal_stop)
     def safe_async_error(_loop, details):
         error = details.get('exception')
+        trace('dataplane_error', error=type(error).__name__ if error else None, errno=getattr(error, 'errno', None),
+              where=error_place(error), callback=str(details.get('handle') or details.get('message') or '')[:120].split(' at ')[0])
         status('dataplane_error', error_type=type(error).__name__ if error else 'ASYNC_ERROR')
         stop.set()
     loop.set_exception_handler(safe_async_error)
@@ -517,6 +524,8 @@ if __name__=='__main__':
         main()
         status('disconnected')
     except BaseException as error:
+        if not isinstance(error, Refused):
+            trace('error_place', error=type(error).__name__, errno=getattr(error, 'errno', None), where=error_place(error))
         cause = error.__cause__ if isinstance(error.__cause__, socket.gaierror) else error
         status('failed',code=str(error) if isinstance(error,Refused) else type(error).__name__,errno=getattr(cause,'errno',None),failed_phase=STATE.get('failure_stage',STATE.get('stage')),
                server_code=STATE.get('server_code'), server_words=STATE.get('server_words'))

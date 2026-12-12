@@ -345,9 +345,21 @@ def install():
     run_setup(SETUP, 'install')
 
 
+def in_front(step):
+    """Started by Setup's «Запустить», Router's window must be the one in front, not behind."""
+    import ctypes
+    user32 = ctypes.windll.user32
+    handle = user32.GetForegroundWindow()
+    buffer = ctypes.create_unicode_buffer(256)
+    user32.GetWindowTextW(handle, buffer, 256)
+    if buffer.value != MAIN:
+        problem(f'{step}: Router started but its window is not in front (in front: «{buffer.value}»)')
+
+
 def first_window():
     window(MAIN, timeout=60)
     time.sleep(2)
+    in_front('after install')
     shot('router-first-launch')
     check_main('first launch')
     click(MAIN, 'Подключить')
@@ -1181,6 +1193,8 @@ def update_over_previous():
     if not run_setup(SETUP, 'update'):
         return
     window(MAIN, timeout=60)
+    time.sleep(2)
+    in_front('after update')
     time.sleep(2)
     shot('updated')
     check_main('updated')
