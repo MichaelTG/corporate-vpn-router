@@ -110,7 +110,9 @@ class WindowsBridge(unittest.TestCase):
         channel.release_child_end(); lifeline.release_child_end()
         try:
             time.sleep(2)
-            self.assertIsNone(proc.poll(), 'cvr-ipsec.exe exited before its configuration was sent')
+            if proc.poll() is not None:
+                self.fail(f'cvr-ipsec.exe exited with {proc.returncode} before its configuration was sent: '
+                          + proc.stdout.read().decode('utf-8', 'replace')[:500])
             lifeline.close()
             proc.wait(timeout=10)
             self.assertEqual(proc.returncode, 0, 'a closed lifeline must end the bridge cleanly')

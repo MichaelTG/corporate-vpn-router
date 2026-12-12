@@ -275,8 +275,15 @@ fn wait_for_stop() -> impl std::future::Future<Output = ()> + Send + 'static {
 fn wait_for_stop() -> impl std::future::Future<Output = ()> + Send + 'static {
     use tokio::io::AsyncReadExt;
     // Router passes one end of a connected socket pair; it never writes to it.
-    let Ok(lifeline) = snxcore::platform::bridge_lifeline() else { std::process::exit(2) };
-    let Ok(mut lifeline) = tokio::net::TcpStream::from_std(lifeline) else { std::process::exit(2) };
+    let lifeline = snxcore::platform::bridge_lifeline()
+        .and_then(|socket| Ok(tokio::net::TcpStream::from_std(socket)?));
+    let mut lifeline = match lifeline {
+        Ok(socket) => socket,
+        Err(e) => {
+            emit(json!({"stage":"failed","code":"IPSEC_FAILED","detail":format!("lifeline socket: {e}")}));
+            std::process::exit(2)
+        }
+    };
     async move {
         let mut byte = [0u8; 1];
         let _ = lifeline.read(&mut byte).await;

@@ -1,10 +1,16 @@
 diff -ru a/crates/snxcore/src/platform/windows.rs b/crates/snxcore/src/platform/windows.rs
 --- a/crates/snxcore/src/platform/windows.rs	2026-12-12 18:47:56
-+++ b/crates/snxcore/src/platform/windows.rs	2026-12-12 19:09:39
-@@ -252,3 +252,36 @@
++++ b/crates/snxcore/src/platform/windows.rs	2026-12-12 19:20:21
+@@ -252,3 +252,44 @@
          PathBuf::from(std::env::var("PROGRAMDATA").unwrap_or_else(|_| "C:\\ProgramData".to_owned())).join("snx-rs")
      }
  }
++
++// Rust starts Winsock only when it creates a socket itself; a handle from Router needs
++// it started first. Binding a throwaway loopback socket does exactly that.
++fn start_winsock() {
++    let _ = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0));
++}
 +
 +// Router hands the bridge one end of a loopback UDP pair, each end connected only to the
 +// other, as an inherited socket handle. Take ownership once; no TUN, route or DNS change.
@@ -16,6 +22,7 @@ diff -ru a/crates/snxcore/src/platform/windows.rs b/crates/snxcore/src/platform/
 +    static TAKEN: AtomicBool = AtomicBool::new(false);
 +    anyhow::ensure!(!TAKEN.swap(true, Ordering::SeqCst), "Packet socket already taken");
 +    let raw: u64 = std::env::var("CVR_PACKET_SOCKET")?.parse()?;
++    start_winsock();
 +    let sock = unsafe { std::net::UdpSocket::from_raw_socket(raw) };
 +    let peer = sock.peer_addr()?;
 +    anyhow::ensure!(peer.ip().is_loopback(), "Packet socket must be connected to loopback");
@@ -33,6 +40,7 @@ diff -ru a/crates/snxcore/src/platform/windows.rs b/crates/snxcore/src/platform/
 +    static TAKEN: AtomicBool = AtomicBool::new(false);
 +    anyhow::ensure!(!TAKEN.swap(true, Ordering::SeqCst), "Lifeline already taken");
 +    let raw: u64 = std::env::var("CVR_LIFELINE")?.parse()?;
++    start_winsock();
 +    let sock = unsafe { std::net::TcpStream::from_raw_socket(raw) };
 +    anyhow::ensure!(sock.peer_addr()?.ip().is_loopback(), "Lifeline must be connected to loopback");
 +    sock.set_nonblocking(true)?;
