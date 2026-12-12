@@ -40,13 +40,13 @@ class EngineLog(unittest.TestCase):
         engine_log.set_stage('verifying_gateway')
         raw = socket.create_connection(('example.com', 443), timeout=10)
         with self.assertRaises(ssl.SSLCertVerificationError):
-            ssl.create_default_context().wrap_socket(raw, server_hostname='wrong.example.org')
+            ssl.create_default_context().wrap_socket(raw, server_hostname='router-check.invalid')
         raw.close()
         log = text()
         line = next(item for item in log.splitlines() if ' tcp_ok ' in item)
         if sys.platform == 'win32':
             self.assertIn(' via=', line)
-        self.assertIn('tls_error name=wrong.example.org error=SSLCertVerificationError verify=', log)
+        self.assertIn('tls_error name=router-check.invalid error=SSLCertVerificationError verify=', log)
 
     def test_redial_as_in_the_macos_release(self):
         engine_log.set_stage('gateway_recheck')
