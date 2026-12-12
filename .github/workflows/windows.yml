@@ -21,6 +21,8 @@ jobs:
         run: python -B Tests/OSLayer/test_checkpoint_windows.py -v
       - name: «Доступы» engine side
         run: python -B Tests/Windows/test_rules_windows.py -v
+      - name: engine.log on a real network
+        run: python -B Tests/Windows/test_engine_log.py -v
       - name: Engine modules import on Windows
         working-directory: Backend
         run: python -B -c "import oslayer, session, proxy_supervisor, policy_control, http_router, rules_windows, checkpoint_sync; print(oslayer.current().name)"

@@ -473,9 +473,10 @@ def check_log_bundle(where):
     with zipfile.ZipFile(bundle) as archive:
         names = archive.namelist()
     note(f'{where}: log archive has ' + ', '.join(names))
-    for name in ('router.log', 'engine.log'):
-        if name not in names:
-            problem(f'{where}: the log archive has no {name}')
+    if 'router.log' not in names:
+        problem(f'{where}: the log archive has no router.log')
+    if (DATA / 'engine.log').exists() and 'engine.log' not in names:
+        problem(f'{where}: the log archive has no engine.log')
     extra = [item.name for item in (Path.home() / 'Downloads').glob('Router-журналы*') if item.name != 'Router-журналы.zip']
     if extra:
         problem(f'{where}: more than one log archive in Downloads: {extra}')
@@ -494,10 +495,13 @@ def check_engine_log():
     for needed in ('engine_started', '] stage', 'session_failed'):
         if needed not in text:
             problem(f'engine.log has no «{needed}»')
-    if not any(word in text for word in ('dns_ok', 'dns_error', 'tcp_ok', 'tcp_error')):
+    stopped_before_network = 'code=OFFICIAL_' in text and 'tcp_' not in text
+    if not stopped_before_network and not any(word in text for word in ('dns_ok', 'dns_error', 'tcp_ok', 'tcp_error')):
         problem('engine.log does not show the network outcome')
     if 'ivanov' in text:
         problem('engine.log has the typed login')
+    if 'tcp_' in text and 'bounded_tcp_attempt' not in text:
+        problem('the gateway was dialled without the re-dial of the macOS release (ConnectionResilience.json)')
     files = [item.name for item in DATA.glob('engine*.log')]
     if len(files) > 2:
         problem(f'more than two engine logs: {files}')

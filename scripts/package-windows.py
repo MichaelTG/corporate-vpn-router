@@ -8,6 +8,7 @@ Layout next to Router.exe (see Platforms/Windows/src/Router.Windows/EngineLayout
 Usage: python package-windows.py OCPROXY_EXE OUT_DIR [--installer]
 """
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -80,6 +81,12 @@ def engine(dest, ocproxy):
         shutil.copy2(ROOT / 'Backend/Selective' / name, dest / 'Selective' / name)
     shutil.copytree(TP / 'cpyvpn', dest / 'cpyvpn', ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copy2(ocproxy, dest / 'ocproxy.exe')
+    # As in every macOS release (scripts/prepare-connection-resilience.py): one TLS control
+    # channel per sign-in and a second TCP dial within 10 s. Without it each gateway request
+    # opens a new connection.
+    (dest.parent / 'ConnectionResilience.json').write_text(json.dumps(
+        {'schema': 1, 'variant': 'resilience.1', 'maxTcpDials': 2, 'tcpBudgetSeconds': 10,
+         'discoveryBudgetSeconds': 12, 'requestReplay': False}), encoding='utf-8')
 
 
 def installer(stage, out):
