@@ -315,6 +315,7 @@ async def dataplane(session, address, context, client, ranges):
         status('ssl_hello_waiting')
         start = time.monotonic()
         ready = False
+        probe_errors = set()
         next_stats=0
         while not stop.is_set():
             if ready and (protocol.is_ka_timeout() or protocol.is_auth_timeout()):
@@ -329,11 +330,12 @@ async def dataplane(session, address, context, client, ranges):
             if adapter.is_up and not ready:
                 try:
                     reader, writer = await asyncio.open_connection('127.0.0.1', 1090)
-                    writer.write(b'\x05\x01\x00')
-                    await writer.drain()
-                    greeting = await asyncio.wait_for(reader.readexactly(2), 2)
-                    writer.close()
-                    await writer.wait_closed()
+                    try:
+                        writer.write(b'\x05\x01\x00')
+                        await writer.drain()
+                        greeting = await asyncio.wait_for(reader.readexactly(2), 2)
+                    finally:
+                        writer.close()
                     if greeting != b'\x05\x00':
                         raise RuntimeError('BAD_SOCKS_GREETING')
                     ids=SYSTEM.listener_pids(1090,timeout=8)
@@ -341,8 +343,15 @@ async def dataplane(session, address, context, client, ranges):
                     if SYSTEM.parent_pid(int(ids[0]))!=adapter.proc.pid: raise Refused('SOCKS_OWNER_NOT_VERIFIED')
                     ready = True
                     status('connected', socks_port=1090)
-                except ConnectionRefusedError:
-                    pass
+                except (ConnectionError, TimeoutError, asyncio.IncompleteReadError) as error:
+                    # ocproxy is still starting: on Windows a refused or half-open loopback
+                    # connect can take seconds and end in a reset or timeout. Retried until
+                    # the hello window above runs out; each reason is written once.
+                    reason = type(error).__name__
+                    if reason not in probe_errors:
+                        probe_errors.add(reason)
+                        trace('socks_probe_retry', error=reason, errno=getattr(error, 'errno', None),
+                              ms=round((time.monotonic() - start) * 1000))
             try:
                 await asyncio.wait_for(stop.wait(), 0.5)
             except asyncio.TimeoutError:
@@ -356,6 +365,13 @@ async def dataplane(session, address, context, client, ranges):
         closing = True
         if transport:
             transport.abort()
+        # The packet socket is still in the loop's wait list (cpyvpn adds it and never removes it).
+        # Closing it there makes Windows select() fail with WinError 10038 on the next turn and
+        # hides the real reason the session ended, so it leaves the loop first.
+        try:
+            loop.remove_reader(adapter.dev.fileno())
+        except (OSError, ValueError):
+            pass
         adapter.close()
         STATE['packet_counters'] = adapter.dev.counts
         status('dataplane_closed', socks_port=None)

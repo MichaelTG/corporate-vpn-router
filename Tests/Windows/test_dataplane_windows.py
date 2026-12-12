@@ -175,8 +175,8 @@ class WindowsTunnel(unittest.TestCase):
             real_dial = loop.sock_connect
 
             async def dial(raw, address):
-                self.assertEqual(address, ('127.0.0.1', 443))
-                return await real_dial(raw, ('127.0.0.1', gateway.port))
+                # Only the gateway's address goes to the fixture; the SOCKS check reaches ocproxy.
+                return await real_dial(raw, ('127.0.0.1', gateway.port) if address == ('127.0.0.1', 443) else address)
             with probes, patch.object(session, 'RESILIENT', True), patch.object(session, 'status', status), \
                     patch.object(session, 'require_strict', lambda context: None), \
                     patch.object(session, 'tls_name', lambda context, address: None), \
