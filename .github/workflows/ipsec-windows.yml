@@ -37,8 +37,9 @@ jobs:
           rustup show
           rustup target add x86_64-pc-windows-msvc
           choco install nasm --no-progress -y > /dev/null
-          echo "/c/Program Files/NASM" >> "$GITHUB_PATH"
-          echo "/c/Strawberry/perl/bin" >> "$GITHUB_PATH"
+          # Windows-form paths: GITHUB_PATH is read by the runner, not by bash.
+          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          echo 'C:\Strawberry\perl\bin' >> "$GITHUB_PATH"
       - name: Build cvr-ipsec.exe
         run: |
           cd "$(cat "$RUNNER_TEMP/ipsec-src/WORKSPACE")"
