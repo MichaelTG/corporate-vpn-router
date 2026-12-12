@@ -48,7 +48,8 @@ class EngineLog(unittest.TestCase):
         line = next(item for item in log.splitlines() if ' tcp_ok ' in item)
         if sys.platform == 'win32':
             self.assertIn(' via=', line)
-        self.assertIn('tls_error name=example.com error=SSLCertVerificationError verify=', log)
+        failure = next(item for item in log.splitlines() if ' tls_error name=example.com ' in item)
+        self.assertIn('error=SSLCertVerificationError verify="unable to get local issuer certificate"', failure)
 
     def test_redial_as_in_the_macos_release(self):
         engine_log.set_stage('gateway_recheck')
