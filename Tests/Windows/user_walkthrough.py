@@ -1003,11 +1003,12 @@ def uninstall_dialogs(label, timeout=90):
                 continue
             for button in top.descendants(control_type='Button'):
                 # Windows names these buttons in its own language: «Да» or «Yes».
-                if button.window_text() in ('Да', 'Yes', 'ОК', 'OK') and shown(button):
+                name = button.window_text()
+                if name in ('Да', 'Yes', 'ОК', 'OK') and shown(button):
                     shot(f'{label}-{len(answered) + 1}')
                     button.click_input()
-                    answered.add(button.window_text())
-                    note(f'{label}: «{button.window_text()}»')
+                    answered.add(name)
+                    note(f'{label}: «{name}»')
                     time.sleep(1)
                     break
         if 'ОК' in answered or 'OK' in answered:
